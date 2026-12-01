@@ -29,6 +29,7 @@ def test_reference_output_unchanged(monkeypatch):
     out = {name: run(monkeypatch, now) for name, now in MOMENTS.items()}
     # the one addition since the golden was taken: the road flag for the page, next to the old "bqe" text
     for o in out.values():
+        o["context"].pop("road_forecast")  # additive map timeline; its contract is pinned in test_map_forecast.py
         assert o["context"].pop("road") == {"name": "BQE", "toward": True}
         roads = o["context"].pop("roads")   # the road flag for the live sky: the hand-set road only
         assert [(r["name"], r["short"], r["side"]) for r in roads] == [("BQE", "BQE", "SE")]

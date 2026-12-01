@@ -28,7 +28,6 @@ import publicmap
 import place_lookup
 import phrases
 import road_data
-import road_timing
 import roads as roads_mod
 import token_setup
 import upstream
@@ -839,8 +838,12 @@ def inject_app(html, setup_page=False, empty_home=False):
     now = None if setup_page else page_clock()   # the token card never shows the demo's moments
     import alerts   # here: server.py imports it at the end, after the routes
     alerts_state = alerts.available(request, demo=MODE == "demo", reading=reads_home())   # where this request's page can turn alerts on
+    page_state = ({"state": "empty", "setup_edit": onboarding_writable()} if empty_home
+                  else {"state": "no_token"} if MODE == "no_token" or setup_page
+                  else {"state": "local"} if MODE == "local" else {})
     data = json.dumps({**page_view(), "offline_after_min": OFFLINE_AFTER_MIN, "alerts": alerts_state, "alerts_quiet": list(QUIET_DEFAULT),
-                       "env": icon_env(), **({"now": now} if now else {}), **({"state":"empty"} if empty_home else {"state": "no_token"} if MODE == "no_token" or setup_page else {"state": "local"} if MODE == "local" else {})}, ensure_ascii=False).replace("<", "\\u003c")
+                       "distance_rings_m": [roads_mod.PRIMARY_MAX_M, roads_mod.REACH_M, roads_mod.FIND_M],
+                       "env": icon_env(), **({"now": now} if now else {}), **page_state}, ensure_ascii=False).replace("<", "\\u003c")
     return html.replace("<script src=", f"<script>window.APP = {data};</script>\n<script src=", 1)
 
 
@@ -1460,20 +1463,17 @@ def context():
         else:
             visibility_status = "Unknown"
 
-        forecast = air_read.hourly_forecast(weather, air)
+        now = sources.local_now()
+        forecast = air_read.hourly_forecast(weather, air, now=now)
 
         # the road's traffic, and whether the wind blows its exhaust here
-        current_hour = sources.local_now().hour
+        current_hour = now.hour
         road = air_read.road_traffic(current_hour, wind_direction)
         road_cfg = air_read.active_road()
-        rows = air_read.sky_order(air_read.roads_now(sources.local_now(), weather))
-        roads = [{"name": r["road"].name, "short": r["road"].name.removeprefix("the "), "side": r["road"].side,
-                  "reaching": r["reaching"], "strength": r["strength"], "why": r["why"],
-                  "until": r["until"].isoformat() if r["until"] else None, "until_why": r["until_why"],
-                  "wind_after": r["wind_after"], "toward_home": r["toward_home"], "far_toward": r["far_toward"], "busy_source": r["busy_source"],
-                  "light_wind": r["light_wind"], "band": r["road"].band, "horizon_h": road_timing.UNTIL_HOURS,
-                  # how far the map draws the likely exhaust: the calm reach before sunrise, else the day's
-                  "reach_m": roads_mod.CALM_REACH_M if r["why"] == "calm" else roads_mod.REACH_M} for r in rows]
+        road_entries = air_read.home_roads()
+        roads = air_read.road_context_rows(air_read.roads_now(now, weather, road_entries))
+        place_known = sources.place_known()
+        road_forecast = air_read.map_road_forecast(now, weather, road_entries) if place_known else []
         if road_cfg:   # "bqe" is the shape the page reads today; "road" carries the flag (the page moves to it later)
             extra = {"bqe": {"traffic": road["traffic"], "wind_impact": road["wind_impact"], "current_hour": current_hour},
                      "road": {"name": road_cfg.name, "toward": road["toward"]}}
@@ -1485,10 +1485,10 @@ def context():
         status = {
             "pollen": ("ok" if pollen else "error") if pollen_s == "ok" else pollen_s,
             "smoke": sources.source_state("smoke") or ("ok" if smoke.get("checked") else "error"),
-            "road": "ok" if road_cfg or any(r.on for r in air_read.home_roads()) else "off",
+            "road": "ok" if road_cfg or any(r.on for r in road_entries) else "off",
             "nearby": sources.source_state("nearby") or "ok",
         }
-        if not sources.place_known():   # the weather and the air forecast wait for a place too (the others say so above)
+        if not place_known:   # the weather and the air forecast wait for a place too (the others say so above)
             status["weather"] = status["air_forecast"] = "needs_place"
 
         return jsonify({
@@ -1508,6 +1508,7 @@ def context():
             },
             **extra,
             "roads": roads,
+            "road_forecast": road_forecast,
             "smoke": smoke,
             "pollen": pollen,
             "pollen_tomorrow": pollen_tomorrow,

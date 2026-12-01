@@ -308,27 +308,37 @@
       html += `<div class="sx-items n${s.items.length}">${s.items.map(it => itemHtml(it, now, s.profiles)).join('')}</div>`;
       if (s.also) html += `<div class="sx-also">${esc(s.also)}</div>`;
     } else if (s.empty_home) {
-      html += '<div class="sx-clear"><div class="sx-big">No monitor readings yet</div><div class="sx-sub">Connect your monitors in Your home → Monitors.</div></div>';
+      const monitors = root.APP?.setup_edit
+        ? '<div class="sx-sub"><a href="/setup?step=monitors&amp;return=home">Open Monitors</a></div>' : '';
+      html += `<div class="sx-clear sx-neutral"><div class="sx-big">No monitor readings yet</div>${monitors}</div>`;
     } else if (s.expired) {
-      html += '<div class="sx-clear"><div class="sx-big">Readings need refresh</div><div class="sx-sub">Refresh to check the current air.</div></div>';
+      html += '<div class="sx-clear sx-neutral"><div class="sx-big">Readings need refresh</div><div class="sx-sub">Refresh to check the current air.</div></div>';
     } else if (s.incomplete?.length) {
       const missing = s.incomplete.map(key => ({indoor_temp: 'indoor temperature', indoor_pm: 'indoor particles'}[key] || key)).join(' and ');
-      html += `<div class="sx-clear"><div class="sx-big">Current readings needed</div><div class="sx-sub">No current reading for ${esc(missing)}.</div></div>`;
+      html += `<div class="sx-clear sx-neutral"><div class="sx-big">Current readings needed</div><div class="sx-sub">No current reading for ${esc(missing)}.</div></div>`;
     } else {
       html += '<div class="sx-clear"><div class="sx-big">All clear.</div><div class="sx-sub">Nothing to do inside or out.</div></div>';
     }
     if (s.items?.length && s.incomplete?.length) html += '<div class="sx-also">Some indoor readings are unavailable.</div>';
-    html += '<div class="sx-tl"></div>';
+    const tl = s.timeline;
+    const showChart = !s.empty_home || [tl.co2, tl.rh, tl.pm.past, tl.pm.fc, tl.sun, tl.uv, tl.night].some(points => points?.length)
+      || tl.hours.some(hour => hour.temp != null || hour.pop);
+    if (showChart) html += '<div class="sx-tl"></div>';
     if (!root.APP?.public && (root.APP?.roads || []).some(r => r.on && r.found === 'auto')) html += '<p class="around-note">Roads © OpenStreetMap contributors</p>';
     el.innerHTML = html;
-    const tlEl = el.querySelector('.sx-tl'), c = prep(s);
-    const draw = () => {
-      const { svg, geo } = drawChart(c, tlEl.clientWidth || 360);
-      tlEl.innerHTML = svg + '<div class="sx-tip"></div>';
-      wireHover(tlEl, c, geo, rewire(el));
-    };
-    draw();
-    el.__redraw = draw;   // the page redraws on resize and theme change
+    if (showChart) {
+      const tlEl = el.querySelector('.sx-tl'), c = prep(s);
+      const draw = () => {
+        const { svg, geo } = drawChart(c, tlEl.clientWidth || 360);
+        tlEl.innerHTML = svg + '<div class="sx-tip"></div>';
+        wireHover(tlEl, c, geo, rewire(el));
+      };
+      draw();
+      el.__redraw = draw;   // the page redraws on resize and theme change
+    } else {
+      el.__ac?.abort();
+      delete el.__redraw;
+    }
     // one popover open at a time; a tap elsewhere closes it
     const pops = sel => [el, profilesEl].filter(Boolean).flatMap(x => [...x.querySelectorAll(sel)]);
     pops('details.sx-why').forEach(d => d.addEventListener('toggle', () => {

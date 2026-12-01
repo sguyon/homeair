@@ -17,6 +17,11 @@
   --soft: #a1a1aa; --muted: #8b8b94; --faint: #6b6b74; --line: #26272d; --line-strong: #3a3b42; --meter: #24252b; --track: #24252b; --grid: #26272d;
   --tile: #1f2025; --warn: #fbbf24; --warn-fill: #f59e0b; --ico-warn: #3a2c12; --brand-ink: #d6f1f7; --brand-dot: #7fd3e6;
   --brand-dot-ink: #9fe0ee; }
+/* Setup map roles: copper is a traffic source, not a measured air-quality severity. */
+:root { --setup-road-source: #ae672d; --setup-road-other: #7b8791; --setup-map-area: var(--accent); --setup-map-area-opacity: .045; }
+:root[data-theme="dark"] { --setup-road-source: #e3aa6d; --setup-road-other: #8f9aa6; --setup-map-area-opacity: .07; }
+.setup-page .setup-road-key { color: var(--setup-road-other); }
+.setup-page .setup-road-key[data-followed=true] { color: var(--setup-road-source); }
 /* Everyday frost, from the picked level-1 glass. Colours live here for both renderers. */
 :root {
   /* Strong opaque ink for small headings on bright and dark parts of the same sky, in sRGB channels. */
@@ -1111,6 +1116,33 @@ h2:not(.now-h):not(.s-do) { margin-top: 32px !important; }
 }
 .nb-card .nb .nb-more { width: 100%; margin: 4px 0 0; }
 .nb-mapwrap { position: relative; }
+.setup-map-controls {position:absolute;top:10px;right:10px;z-index:4;display:flex;gap:7px}
+.setup-map-views,.setup-map-motion {background:var(--card);border:1px solid var(--line-strong);border-radius:7px;box-shadow:0 1px 3px var(--shadow);overflow:hidden}
+.setup-map-views {display:flex}
+.setup-map-controls button {min-width:44px;min-height:44px;padding:8px;border:0;background:transparent;color:var(--soft);font-size:13px;font-weight:600;cursor:pointer}
+.setup-map-views button[aria-pressed=true] {background:var(--accent-soft);color:var(--accent-ink)}
+.setup-map-controls button:hover:not(:disabled):not([aria-pressed=true]) {background:var(--tile);color:var(--ink)}
+.setup-map-controls button:focus-visible {outline-offset:-3px}
+.setup-map-controls .setup-map-motion {display:grid;place-items:center;background:var(--card);border:1px solid var(--line-strong);padding:8px}
+.setup-map-motion svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.setup-map-motion .map-motion-play,.setup-map-motion[aria-pressed=true] .map-motion-pause {display:none}
+.setup-map-motion[aria-pressed=true] .map-motion-play {display:block}
+.setup-map-controls [hidden], .setup-map-controls[hidden], .nb-timeline[hidden], .nb-timeline [hidden] {display:none!important}
+.setup-map-controls button:focus-visible,.nb-timeline :focus-visible {outline:2px solid var(--accent-ink);outline-offset:-3px}
+.map-road-anchor {position:absolute;z-index:2;left:0;top:0;pointer-events:none;color:var(--setup-road-source,var(--accent))}
+.map-road-anchor[data-followed=false] {color:var(--soft)}
+.map-road-anchor::after {content:"";position:absolute;left:-4px;top:-4px;width:8px;height:8px;border:2px solid var(--card);box-sizing:border-box;background:currentColor;border-radius:50%}
+.map-road-leader {position:absolute;left:0;top:0;height:1px;transform-origin:0 50%;background:currentColor}
+.map-road-callout {position:absolute;left:0;top:0;box-sizing:border-box;width:max-content;max-width:154px;padding:6px 9px;border-radius:6px;background:var(--card);box-shadow:0 2px 7px var(--shadow);color:var(--ink);font:500 12px/1.35 Inter,sans-serif}
+.map-road-callout strong,.map-road-callout span {display:block}
+.map-road-callout span {font-weight:400;color:var(--soft)}
+.nb-timeline {display:grid;grid-template-columns:auto 1fr auto;grid-template-rows:36px 36px;align-items:center;gap:0 12px;padding:4px 24px;border-bottom:1px solid var(--line);font:500 13px/1.4 Inter,sans-serif}
+.nb-timeline label {grid-column:1;grid-row:1;color:var(--ink)}
+.nb-timeline output {grid-column:2;grid-row:1;color:var(--soft);font-variant-numeric:tabular-nums}
+.nb-timeline input {grid-column:1/-1;grid-row:2;width:100%;margin:0;height:44px;accent-color:var(--accent);cursor:pointer;touch-action:pan-y}
+.nb-timeline button {grid-column:3;grid-row:1;min-height:44px;padding:0;border:0;background:transparent;color:var(--accent-ink);font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.nb-readings-time {margin:12px 24px 0;font:600 14px/1.4 Inter,sans-serif;color:var(--ink)}
+@media(max-width:600px){.nb-timeline {padding-inline:12px;gap:0 8px}.nb-readings-time {margin-inline:12px}}
 .nb-legend { right: 10px; bottom: 26px; display: flex; flex-wrap: wrap; font: 500 11.5px/1.3 Inter, sans-serif; pointer-events: none;
   position: static !important; max-width: none; justify-content: flex-start !important; border-radius: 0; box-shadow: none;
   background: none !important; padding: 9px 24px !important; gap: 4px 18px !important; border-bottom: 1px solid var(--line);
@@ -1137,7 +1169,19 @@ h2:not(.now-h):not(.s-do) { margin-top: 32px !important; }
 .nb-roads { list-style: none; margin: 0; padding: 16px 24px 0; font: 400 15px/1.5 Inter, sans-serif; color: var(--ink); }
 .nb-roads li + li { margin-top: 6px; }
 .nb-roads b { font-weight: 600; }
+.nb-road-details {padding:0 24px}
+.nb-road-details summary {width:fit-content;min-height:44px;align-content:center;color:var(--accent-ink);font-size:14px;cursor:pointer}
+.nb-road-details summary:focus-visible {outline:2px solid var(--accent-ink);outline-offset:2px}
+.nb-road-details .nb-roads {padding:0 0 8px}
+.nb-readings, .nb-readings-status { border-top: 1px solid var(--line); }
+.nb-readings > summary, .nb-readings-status { box-sizing: border-box; min-height: 44px; margin: 0; padding: 11px 24px;
+  font: 500 14px/1.5 Inter, sans-serif; }
+.nb-readings > summary { color: var(--accent-ink); cursor: pointer; }
+.nb-readings > summary:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -3px; }
+.nb-readings-count, .nb-readings-status { color: var(--muted); }
 @media (max-width: 700px) {
+  .nb-road-details {padding:0 12px}
+  .nb-readings > summary, .nb-readings-status { padding-inline: 12px; }
   .nb-headline { padding: 14px 12px 12px; font-size: 16px; }
   .nb-roads { padding: 14px 12px 0; }
   .nb-legend { padding: 9px 12px !important; }

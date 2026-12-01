@@ -431,6 +431,7 @@ def test_samples_unchanged(demo, monkeypatch):
             got = resp.get_json()
             if url.startswith("/api/context"):
                 got.pop("roads")   # added with the roads: test_demo.py pins it
+                got.pop("road_forecast")   # the map timeline is pinned in test_map_forecast.py
             if url.startswith('/api/current'):
                 for row in got:
                     assert row.pop('via') == 'cloud'

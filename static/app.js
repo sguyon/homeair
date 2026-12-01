@@ -151,7 +151,7 @@ function renderAround() {
   $('around-you').hidden = !!PUB;
   const roads = PUB ? [] : APP.roads || [], current = state.ctx?.roads || [];
   box.innerHTML = roads.map((road, i) => {
-    const reaching = road.on && current.some(r => r.name === road.name && r.reaching);
+    const reaching = road.on && current.some(r => r.index === i && r.reaching);
     return `<label class="around-road${road.on ? '' : ' off'}${roadsReadOnly ? ' readonly' : ''}"><span>${esc(aroundLine(road))}${reaching ? '<em class="around-reaching">Reaches you now</em>' : ''}</span>` +
       `<input type="checkbox" role="switch" data-road-index="${i}" data-road-key="${esc(road.key || '')}" aria-label="Follow ${esc(road.name)}"${road.on ? ' checked' : ''} aria-disabled="${roadsReadOnly || roadSwitchBusy || !road.key}"></label>`;
   }).join('') + (aroundStatus(APP.roads_status) ? `<p class="around-note">${esc(aroundStatus(APP.roads_status))}</p>` : '') +
@@ -527,7 +527,7 @@ function renderContext(ctx) {
   redrawEstimate();
   const w = ctx.weather || {}, b = ctx.bqe || {}, pollen = ctx.pollen || [], st0 = ctx.status || {};
   window.__wx = ctx._offline ? null : w; window.__bqe = b; window.__road = ctx.road || null; window.__fc = Array.isArray(ctx.forecast) ? ctx.forecast : []; window.__pollenT = Array.isArray(ctx.pollen_tomorrow) ? ctx.pollen_tomorrow : [];
-  if (state.nb) renderNeighborhood(); // context also updates the roads when there are no public monitors nearby
+  if (state.neighborsReady) renderNeighborhood();
   if (typeof SKY !== 'undefined' && SKY) SKY.weather(w, { cached: !!ctx._offline });
   const wxOff = st0.weather === 'needs_place' || NO_PLACE ? sourceOff('wx', 'needs_place') : null;
   $('wx-hero').closest('.card').classList.remove('off');   // idleCard greys it again if still off
@@ -634,15 +634,29 @@ function renderNeighborhood() {
   const ownIds = [state.indoor, NO_OUTDOOR ? null : state.outdoor].filter(Boolean).map(m => m.locationId);
   const src = outSource(), usedId = src && src.kind === 'monitor' && !src.fallback ? state.outdoor.locationId : null;
   // each neighbor's PM2.5 is the corrected one when the server could correct it (nbPm, home.js), like the home's own monitors
-  const live = state.neighbors.filter(n => !n.offline && has(nbPm(n)) && (!n.timestamp || readingsNow() - new Date(n.timestamp) < 2 * 3600e3));
+  const live = (state.neighbors || []).filter(n => !n.offline && has(nbPm(n)) && (!n.timestamp || readingsNow() - new Date(n.timestamp) < 2 * 3600e3));
   // the shown monitor's row reads what its outdoor card reads (nbYou, home.js)
   const split = nbSplit(live, ownIds, usedId), others = split.others;
   const you = nbYou(split.you || undefined, state.outdoor, pick(state.outdoor, 'pm02_corrected', 'pm02'));
   const rows = (you ? [you] : []).concat(others);
-  setStatus('nearby', others.length ? 'good' : 'bad', others.length ? `${others.length} reporting` : 'No answer', others.length ? `${others.length} nearby monitors sent a reading in the last 2 hours` : 'Nearby monitors did not answer');
+  const w = window.__wx || {}, wind = Number.isFinite(w.wind_direction) && Number.isFinite(w.wind_speed) ? { from: w.wind_direction, kmh: w.wind_speed } : null;
+  const roads = PUB ? [] : (state.ctx?.roads || []);
+  if (typeof NBMAP !== 'undefined') NBMAP.update(you, others, wind, roads, null, !PUB && !state.ctx?._offline ? state.ctx?.road_forecast || [] : []);
+  else renderRoadWords(roads, wind);
+  const cached = !!state.neighbors?._offline, unavailable = state.neighbors === null || cached;
+  const status = unavailable ? 'Nearby monitor readings are unavailable' : 'No nearby monitors reporting';
+  const count = others.length ? `${others.length} ${cached ? 'nearby' : 'reporting'}` : status;
+  setStatus('nearby', unavailable || !others.length ? 'bad' : 'good', unavailable ? 'No answer' : others.length ? count : 'None reporting',
+    unavailable || !others.length ? status : `${others.length} nearby monitors sent a reading in the last 2 hours`);
+  $('nb-readings').hidden = !rows.length;
+  const readingsStatus = $('nb-readings-status');
+  readingsStatus.hidden = !!rows.length;
+  if (rows.length) {
+    $('nb-readings-label').textContent = cached ? 'Last available readings' : others.length ? 'Nearby monitor readings' : PUB ? 'This monitor’s reading' : 'Your monitor’s reading';
+    $('nb-readings-count').textContent = ` · ${count}`;
+  } else readingsStatus.textContent = status + '.';
   if (!rows.length) {
-    $('nb-lead').textContent = 'Nearby monitors did not answer.';
-    showFindings();
+    state.nb = null; state.nbOpen = null;
     $('nb').innerHTML = '';
     return;
   }
@@ -660,27 +674,25 @@ function renderNeighborhood() {
   if (!rows.some(n => n.locationId === state.nbOpen)) state.nbOpen = null;   // the open monitor stopped reporting
   drawNbRows();
   if (!growBars.done) { growBars.done = true; growBars(); }   // once, when the table first fills
-  // Context is the authority for the roads (reaching first); the headline, the key, the road lines and the map read the same rows.
-  const w = window.__wx || {}, wind = has(w.wind_direction) && has(w.wind_speed) ? { from: w.wind_direction, kmh: w.wind_speed } : null;
-  const roads = PUB ? [] : (state.ctx?.roads || []);
-  renderRoadWords(roads, wind);
   showFindings();
-  if (typeof NBMAP !== 'undefined') NBMAP.update(you, others, wind ? wind.from : null, roads);
 }
 
 // The map's words (mock 114): the headline above the map, the wind first in the key, the roads' names and the kinds
 // of exhaust drawn now, then one line per road under the key. No roads (or a public monitor's page): none of them.
-function renderRoadWords(roads, wind) {
+function renderRoadWords(roads, wind, forecastTime = null) {
   const head = $('nb-headline'), list = $('nb-roads');
-  head.textContent = roadsHeadline(roads, wind, TZ); head.hidden = !head.textContent;
+  const when = forecastTime ? 'at that hour' : 'now';
+  head.textContent = roadsHeadline(roads, wind);
+  head.hidden = !head.textContent;
   const arrow = deg => `<svg viewBox="0 0 16 16" aria-hidden="true" style="transform:rotate(${deg + 180}deg)"><path d="M8 2v12M8 2 4 6M8 2l4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const keyWind = $('nb-key-wind');
   keyWind.hidden = !(roads.length && wind); keyWind.innerHTML = keyWind.hidden ? '' : `${arrow(wind.from)}<span>${esc(windKey(wind))}</span>`;
   $('nb-key-road').hidden = !roads.length; $('nb-key-road-names').textContent = roadKeyNames(roads);
   $('nb-key-reach').hidden = !(wind && roads.some(r => plumeKind(r) === 'reach'));
   $('nb-key-away').hidden = !(wind && roads.some(r => ['away', 'far', 'near'].includes(plumeKind(r))));
-  const lines = roads.map(r => [r, roadLine(r, wind, TZ)]).filter(([, t]) => t);
+  const lines = roads.map(r => [r, roadLine(r, wind, TZ, when)]).filter(([, t]) => t);
   list.innerHTML = lines.map(([r, t]) => `<li><b>${esc(cap(r.name))}:</b> ${esc(t)}</li>`).join(''); list.hidden = !lines.length;
+  $('nb-road-details').hidden = !lines.length;
 }
 
 // The findings block between the road lines and the table: the neighbors' line, hidden when empty (no empty gap).
@@ -1221,7 +1233,11 @@ const refreshOnce = singleFlight(async ({ manual = false, busy = false } = {}) =
       if (current) { Object.assign(state, pickEntries(current, NO_INDOOR, NO_OUTDOOR)); renderMonitors(); }
       else loadFailed = true;
       showBootRead();
-      nbP.then(nb => { if (Array.isArray(nb)) { state.neighbors = nb; renderNeighborhood(); } });
+      nbP.then(nb => {
+        if (SRC_ON.nearby === false) return;
+        state.neighbors = Array.isArray(nb) ? nb : null;
+        state.neighborsReady = true; renderNeighborhood();
+      });
       if (ctx) renderContext(ctx);
       else {
         window.__wx = null;
@@ -1356,7 +1372,7 @@ function setTempUnit(u) {
   if (state.indoor || state.outdoor) $('monitors').innerHTML = monitorsHTML();
   if (state.ctx) renderContext(state.ctx);   // the weather card and the neighborhood table
   if (state.read && state.read.summary) { armSummaryExpiry(state.read); SummaryCard.renderSummary($('summary'), state.read.summary, appNow(), SUMMARY_OPTS()); }   // its chart's hours
-  else if (state.neighbors.length) renderNeighborhood();
+  else if (state.neighborsReady) renderNeighborhood();
   if (typeof SKY !== 'undefined' && SKY) SKY.units();   // the weather line in the header
 }
 document.querySelectorAll('[data-temp-unit]').forEach(b => {

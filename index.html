@@ -113,6 +113,7 @@
 
   <div class="sechead sky-heading-row"><h2 data-sky-heading data-app="monitors-title">Home monitors</h2></div>
   <div class="grid2" id="monitors"></div>
+
   <h2 class="sky-heading-row" data-sky-heading>Local conditions</h2>
   <div class="grid4">
     <article class="card">
@@ -139,6 +140,35 @@
       <dl class="kv" id="smoke-kv"></dl></article>
   </div>
 
+  <div class="sechead sky-heading-row"><h2 data-sky-heading>Neighborhood</h2></div>
+  <p class="lead" id="nb-off" hidden></p>
+  <article class="card nb-card">
+    <p class="nb-headline" id="nb-headline" hidden></p>
+    <div class="nb-mapwrap"><div class="nb-map" id="nb-map" data-app="nb-map" aria-label=""><p class="nb-map-msg" id="nb-map-msg">Loading the map…</p></div>
+      <div class="setup-map-controls" id="nb-map-controls" hidden>
+        <div class="setup-map-views" role="group" aria-label="Map view"><button type="button" id="nb-view-2d" aria-controls="nb-map" aria-pressed="true">2D</button><button type="button" id="nb-view-3d" aria-controls="nb-map" aria-pressed="false">3D</button></div>
+        <button type="button" class="setup-map-motion" id="nb-map-motion" aria-label="Pause map animation" aria-controls="nb-map" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="map-motion-pause" d="M9 6v12M15 6v12"/><path class="map-motion-play" d="m9 6 9 6-9 6Z"/></svg></button>
+      </div>
+      <div class="nb-timeline" id="nb-timeline" hidden>
+        <label for="nb-forecast">Road exhaust</label><output for="nb-forecast" id="nb-forecast-time">Now</output>
+        <input type="range" id="nb-forecast" min="0" max="0" value="0" step="1" aria-label="Road exhaust forecast hour" aria-controls="nb-map nb-headline nb-roads">
+        <button type="button" id="nb-now" hidden>Back to now</button>
+      </div>
+      <div class="nb-legend"><span class="lg-wind" id="nb-key-wind" hidden></span><span id="nb-key-you"><i class="lg-you"></i><span data-app="self-legend">Your monitor</span></span><span id="nb-key-public"><i class="lg-dot"></i>Public monitors (PM2.5)</span><span id="nb-key-road" hidden><i class="lg-bqe"></i><span id="nb-key-road-names"></span></span><span id="nb-key-reach" hidden><i class="lg-plume"></i>Likely exhaust</span><span id="nb-key-away" hidden><i class="lg-plume away"></i>Exhaust that doesn’t reach you</span></div></div>
+    <details class="nb-road-details" id="nb-road-details" hidden><summary>Road details</summary><ul class="nb-roads" id="nb-roads"></ul></details>
+    <p class="nb-readings-status" id="nb-readings-status" role="status">Loading nearby monitors…</p>
+    <details class="nb-readings" id="nb-readings" hidden>
+      <summary><span id="nb-readings-label">Nearby monitor readings</span><span class="nb-readings-count" id="nb-readings-count"></span></summary>
+      <h3 class="nb-readings-time" id="nb-readings-time" hidden>Latest readings</h3>
+      <div class="nb-find" id="nb-find" hidden><p id="nb-lead"></p></div>
+      <div class="nb">
+        <table class="nbt"><thead><tr><th class="dot"></th><th>Dist</th><th>Location</th><th class="r">PM2.5<span class="nb-unit">µg/m³</span></th><th class="r">Temp</th><th class="r">Humid</th><th class="nbbar"><span class="scale-h" title="PM2.5 scale in µg/m³; the tick marks the limit"><span class="scale-k"><i>0</i><i class="lim" id="nb-limpos">limit</i><i id="nb-max">55</i></span></span></th><th class="nb-tg"></th></tr></thead><tbody id="nb"></tbody></table>
+        <button type="button" class="nb-more" id="nb-more" hidden></button>
+        <p class="nb-credit" id="nb-credit"></p>
+      </div>
+    </details>
+  </article>
+
   <div class="chart-bar sky-heading-row"><span data-sky-heading>History</span><div class="seg" id="ranges" role="radiogroup" aria-label="Chart range"><button type="button" role="radio" aria-checked="true" class="on" data-range="1h">1 h</button><button type="button" role="radio" aria-checked="false" data-range="6h">6 h</button><button type="button" role="radio" aria-checked="false" data-range="24h">24 h</button><button type="button" role="radio" aria-checked="false" data-range="7d">7 d</button></div></div>
   <p class="hist-est" id="hist-est" hidden>Outdoor PM2.5 here is an estimate and isn't kept for History.</p>
   <p class="hist-est" id="hist-since" hidden>Recording since <span id="hist-since-at"></span>. <a href="/setup?step=monitors&amp;return=home">Add earlier readings</a>.</p>   <!-- local history starts when Home Air began reading -->
@@ -158,21 +188,6 @@
     </article>
   </div>
 
-  <div class="sechead sky-heading-row"><h2 data-sky-heading>Neighborhood</h2></div>
-  <p class="lead" id="nb-off" hidden></p>
-  <article class="card nb-card">
-    <p class="nb-headline" id="nb-headline" hidden></p>
-    <div class="nb-mapwrap"><div class="nb-map" id="nb-map" data-app="nb-map" aria-label=""><p class="nb-map-msg" id="nb-map-msg">Loading the map…</p></div>
-    <div class="nb-legend"><span class="lg-wind" id="nb-key-wind" hidden></span><span><i class="lg-you"></i><span data-app="self-legend">Your monitor</span></span><span><i class="lg-dot"></i>Public monitors (PM2.5)</span><span id="nb-key-road" hidden><i class="lg-bqe"></i><span id="nb-key-road-names"></span></span><span id="nb-key-reach" hidden><i class="lg-plume"></i>Likely exhaust</span><span id="nb-key-away" hidden><i class="lg-plume away"></i>Exhaust that doesn’t reach you</span></div></div>
-    <ul class="nb-roads" id="nb-roads" hidden></ul>
-    <div class="nb-find" id="nb-find"><p id="nb-lead">Loading nearby monitors…</p></div>
-    <div class="nb">
-    <table class="nbt"><thead><tr><th class="dot"></th><th>Dist</th><th>Location</th><th class="r">PM2.5<span class="nb-unit">µg/m³</span></th><th class="r">Temp</th><th class="r">Humid</th><th class="nbbar"><span class="scale-h" title="PM2.5 scale in µg/m³; the tick marks the limit"><span class="scale-k"><i>0</i><i class="lim" id="nb-limpos">limit</i><i id="nb-max">55</i></span></span></th><th class="nb-tg"></th></tr></thead><tbody id="nb"></tbody></table>
-    <button type="button" class="nb-more" id="nb-more" hidden></button>
-    <p class="nb-credit" id="nb-credit"></p>
-    </div>
-  </article>
-
   <p class="devbar" id="devbar" hidden><span id="build"></span> · <button type="button" id="clear-cache">Clear cache</button></p>
 </div>
 
@@ -187,6 +202,7 @@
 <script src="/static/sky-glass.js"></script>
 <script src="/static/sky-wet.js"></script>
 <script src="/static/sky.js"></script>
+<script src="/static/map-reveal.js"></script>
 <script src="/static/map.js"></script>
 
 </body>

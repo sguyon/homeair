@@ -1,8 +1,61 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
 const { staleWhen, lerp, tipSide, hoursOf, fmtClock, shareOfLimit } = require('../static/summary.js');
+
+function summaryPage(setupEdit) {
+  const chart = {
+    addEventListener() {},
+    querySelector: selector => selector === 'svg' ? { querySelector() {} } : { classList: { toggle() {} } },
+  };
+  const card = {
+    querySelector(selector) { return selector === '.sx-tl' && this.innerHTML.includes('class="sx-tl"') ? chart : null; },
+    querySelectorAll: () => [],
+  };
+  const window = { APP: { setup_edit: setupEdit } };
+  runInNewContext(readFileSync(new URL('../static/summary.js', import.meta.url), 'utf8'), {
+    window, AbortController, cancelAnimationFrame() {}, matchMedia: () => ({ matches: false }), document: { addEventListener() {} },
+  });
+  return { card, chart, render: summary => window.SummaryCard.renderSummary(card, summary) };
+}
+
+const emptySummary = {
+  empty_home: true, items: [], profiles: [],
+  timeline: {
+    t0: '2026-11-29T12:00:00Z', now: '2026-11-29T15:00:00Z', t1: '2026-11-30T00:00:00Z',
+    co2: null, rh: null, pm: { past: [], fc: [] }, hours: [], sun: [], uv: [], night: [],
+    limits: { co2: 800, rh: 60, pm: 9 },
+  },
+};
+
+test('an empty Summary drops its blank chart and offers Monitors only when setup is editable', () => {
+  const { card, render } = summaryPage(true);
+  render({ ...emptySummary, empty_home: false, all_clear: true });
+  assert.match(card.innerHTML, /All clear/);
+  assert.equal(typeof card.__redraw, 'function');
+  const priorChart = card.__ac.signal;
+
+  render(emptySummary);
+  assert.doesNotMatch(card.innerHTML, /class="sx-tl"/);
+  assert.match(card.innerHTML, /href="\/setup\?step=monitors&amp;return=home"/);
+  assert.equal(card.__redraw, undefined);
+  assert.equal(priorChart.aborted, true);
+
+  const readOnly = summaryPage(false);
+  readOnly.render(emptySummary);
+  assert.doesNotMatch(readOnly.card.innerHTML, /href="\/setup/);
+});
+
+test('an empty-home Summary still plots a temperature forecast when one is available', () => {
+  const { chart, render } = summaryPage(true);
+  render({ ...emptySummary, timeline: {
+    ...emptySummary.timeline, hours: [{ t: '2026-11-29T18:00:00Z', temp: 11, pop: null, mm: null }],
+  } });
+  assert.match(chart.innerHTML, /11°C/);
+});
 
 test('a saved summary expires on the server deadline or changed household, regardless of JSON key order', () => {
   const { summaryCurrent } = require('../static/summary.js');

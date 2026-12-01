@@ -13,16 +13,29 @@ var NBMAP = (() => {
   const ZOOM_PHONE = 12.1, ZOOM_WIDE = 12.7, PHONE_PX = 600;
   // Geodesic display rings: metres on a spherical Earth; rule distances come from the server.
   const EARTH_RADIUS_M = 6371000, RING_SEGMENTS = 96;
+  const READY_MS = 10000; // maximum wait for a setup map style; saved location remains usable without it.
+  const VIEW_MS = 1000; // milliseconds for the result's 2D/3D rotation; reduced motion changes the view immediately.
+  const SETUP_FLAT_ZOOM = 13, SETUP_MAP_PAD_PX = 56; // flat overview maximum and interior room for road names/controls.
+  const SETUP_FRAME_M = 1000, WORLD_TILE_PX = 512; // frame listed roads within the declared 1 km discovery area, not distant route tails.
+  const SETUP_FLAT_HEIGHT = { phone: 280, wide: 360 }; // CSS-height fallback before setup styles are available.
+  const SETUP_LABEL_HOME_PX = 64, SETUP_LABEL_OFFSET = { near: 2, other: .8 }; // marker protection in px; label separation in em.
+  const SETUP_RING_WIDTH = { guide: 1.75, other: .8 }, SETUP_RING_OPACITY = { guide: .75, other: .3 }; // px/alpha: distinguish the tinted distance guide from the other two rings.
+  const WORLD_MIN_ZOOM = -2, WORLD_ASPECT = 2.4; // a whole world on narrow maps, with a bounded crop on wide screens.
+  const ROAD_HIT_PX = 9, CALLOUT_GAP = 18, EDGE_PX = 6; // touch tolerance, leader length, and map-edge clearance.
+  const ROAD_SELECTION_WIDTH = { followed: 8, listed: 6 }; // px: outline outside either existing road stroke.
+  const REVEAL_CALLOUT_GAP = 48; // px of clear ground around the source while the wind example plays.
   // the shown monitor's label: "You", or "This monitor" on a public monitor's page (not on an unknown monitor's, {id, error},
   // which shows the default sample instead)
   const YOU = selfWords(!!(APP.public && !APP.public.error)).map;
   // Setup lists every road with a matching map key. The dashboard keeps its followed-road view.
-  // Config order keeps the displayed name and route index together on both pages.
+  // Config order is the shared identity for each row, route and exhaust flag on both pages.
   const roadList = () => APP.public && !APP.public.error ? [] : APP.roads || (APP.road ? [{ ...APP.road, on: true }] : []);
   const routeKey = (road, i) => `${APP.place.lat},${APP.place.lon}:${i}:${road.key || road.name}`;
+  const roadFlags = index => data.roads?.find(row => row.index === index);
   const routes = new Map();
   const pendingRoutes = new Map();
   let routePlace = '';
+  let routeRevision = 0, flatFrame = null, labelFeatures = null;
   // The plume image: FRAME_KM around home, CANVAS_PX square (half on a phone: 8 m a pixel is enough at its zoom, and it
   // keeps the three working canvases near 4 MB each). Each road's exhaust is STEPS areas from the road to 1/STEPS,
   // 2/STEPS … of its reach (/api/context's reach_m: 500 m by day, 2 km in calm air before sunrise), each at STEP_ALPHA,
@@ -41,18 +54,51 @@ var NBMAP = (() => {
   // on the light map's land at the road, 4.5:1 on the dark one). PLUME_FALLBACK: LA's tan, before the sky sets a colour.
   const MAP_SAT_X = 2.2, MAP_SAT_MAX = .75, MAP_LIGHT = { light: .42, dark: .6 }, PLUME_FALLBACK = 'rgb(179 159 129)';
   const KM_PER_DEG = 111.1; // km per latitude degree, sufficient for a neighborhood drawing.
-  let map = null, data = null, hoverId = null, loading = null, setupView = null, detailPhase = 2;
+  let map = null, data = null, hoverId = null, loading = null, setupView = null, detailPhase = 2, revealRenderer = null;
+  let actualData = null, illustration = null, illustrationKey = null, illustrationSignature = 'null';
+  let forecastFrames = [], forecastTime = null, dashboard3D = false, dashboardPaused = false, dashboardSwitch = 0;
+  let callout = null, anchorCache = null, setupFailureTimer;
+  let replacingStyle = false;
+  let roadProgress = 1;
+  const roadColours = new Map(); // constant layer colours keep gradient updates independent of feature data.
   const fc = f => ({ type: 'FeatureCollection', features: f });
   const pmLabel = v => (Math.round(v * 10) / 10 >= 10 ? String(Math.round(v)) : v.toFixed(1));   // as the table writes it (app.js pmNum)
   // the nearby monitors' dots, on the corrected PM2.5 like the table (nbPm, home.js)
   const monitors = () => fc(data.others.map(n => ({ type: 'Feature', id: n.id, properties: { pm: nbPm(n), label: pmLabel(nbPm(n)) }, geometry: { type: 'Point', coordinates: [n.longitude, n.latitude] } })));
+  const ownMonitor = () => fc(data.you ? [{ type: 'Feature', properties: { label: YOU + ' · ' + pmLabel(nbPm(data.you)) },
+    geometry: { type: 'Point', coordinates: [data.you.longitude, data.you.latitude] } }] : []);
   const theme = () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+  const illustrative = () => !!(setupView && setupView.located !== false);
+
+  function updateIllustration() {
+    if (!actualData) return;
+    const enabled = illustrative(), home = setupView?.point || setupView?.center;
+    const key = enabled ? JSON.stringify([routeRevision, home, roadList().map((road, i) => [routeKey(road, i), road.on, road.illustration])]) : '';
+    if (key !== illustrationKey) {
+      illustrationKey = key;
+      illustration = enabled ? window.HomeAirMapReveal?.illustrativeScenario?.(home, roadList().map((road, i) => ({
+        name: road.name, on: road.on, illustration: road.illustration, lines: routes.get(routeKey(road, i)) || []
+      }))) || null : null;
+    }
+    // Only this map's render data changes; the page's actual context and saved settings remain untouched.
+    const hour = forecastFrames.find(row => row.time === forecastTime);
+    data = setupView ? { ...actualData, wind: illustration?.wind ?? null, roads: illustration?.roads || [] }
+      : hour ? { ...actualData, roads: hour.roads, wind: Number.isFinite(hour.wind_speed) && Number.isFinite(hour.wind_direction) ? hour.wind_direction : null } : actualData;
+    const signature = JSON.stringify(illustration);
+    if (signature !== illustrationSignature) {
+      illustrationSignature = signature;
+      document.dispatchEvent(new Event('homeair-map-illustration'));
+    }
+  }
 
   function load() {
     if (loading) return loading;
     const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = MAPLIBRE + '.css'; document.head.appendChild(css);
     loading = Promise.all([
-      new Promise((ok, no) => { const s = document.createElement('script'); s.src = MAPLIBRE + '.js'; s.onload = ok; s.onerror = no; document.head.appendChild(s); }),
+      new Promise((ok, no) => {
+        const s = document.createElement('script'); s.src = MAPLIBRE + '.js'; s.onload = ok; s.onerror = no;
+        document.head.appendChild(s);
+      }),
       loadRoutes(),
     ]);
     return loading;
@@ -76,7 +122,7 @@ var NBMAP = (() => {
   const skyColour = () => (getComputedStyle(document.documentElement).getPropertyValue('--air-exhaust-map') || '').trim() || PLUME_FALLBACK;
   async function loadRoutes() {
     const place = `${APP.place.lat},${APP.place.lon}`;
-    if (place !== routePlace) { routes.clear(); routePlace = place; }
+    if (place !== routePlace) { routes.clear(); routePlace = place; routeRevision++; }
     await Promise.all(roadList().map(async (road, i) => {
       const key = routeKey(road, i);
       if ((!setupView && !road.on) || routes.has(key)) return;
@@ -88,18 +134,218 @@ var NBMAP = (() => {
           const points = await response.json();
           if (!Array.isArray(points) || !points.length) return;
           const lines = typeof points[0][0] === 'number' ? [points] : points;
-          if (place === routePlace) routes.set(key, lines.filter(line => line.length > 1));
+          if (place === routePlace) { routes.set(key, lines.filter(line => line.length > 1)); routeRevision++; }
         } catch { /* A missing route leaves the road named in Around you. */ }
         finally { pendingRoutes.delete(key); }
       })();
       pendingRoutes.set(key, job);
       return job;
     }));
+    updateIllustration();
   }
-  function roadFeatures() {
-    return fc(roadList().flatMap((road, i) => (!setupView && !road.on) ? [] : (routes.get(routeKey(road, i)) || []).map(line => ({
-      type: 'Feature', properties: { name: road.name.replace(/^the /, ''), followed: !!road.on }, geometry: { type: 'LineString', coordinates: line }
-    }))));
+  function roadDrawLines(lines) {
+    // Render-only paths join exact ends at degree-two nodes, never a gap or a branching junction.
+    // The original route source and the road rules keep every unchanged piece.
+    const key = point => point.join(','), ends = new Map(), used = new Set(), paths = [];
+    lines.forEach((line, i) => {
+      for (const point of [line[0], line[line.length - 1]]) {
+        const node = key(point);
+        if (!ends.has(node)) ends.set(node, []);
+        ends.get(node).push(i);
+      }
+    });
+    const walk = (first, start) => {
+      let i = first, node = start, path = [];
+      while (!used.has(i)) {
+        used.add(i);
+        const line = key(lines[i][0]) === node ? lines[i] : [...lines[i]].reverse();
+        path.push(...(path.length ? line.slice(1) : line));
+        node = key(line[line.length - 1]);
+        const next = ends.get(node);
+        if (next.length !== 2) break;
+        i = next.find(index => !used.has(index));
+        if (i == null) break;
+      }
+      paths.push(path);
+    };
+    for (const [node, indices] of ends) if (indices.length !== 2) {
+      for (const i of indices) if (!used.has(i)) walk(i, node);
+    }
+    lines.forEach((line, i) => { if (!used.has(i)) walk(i, key(line[0])); }); // closed loops
+    return paths;
+  }
+  function roadFeatures(draw = false) {
+    return fc(roadList().flatMap((road, i) => {
+      if (!setupView && !road.on) return [];
+      const pieces = routes.get(routeKey(road, i)) || [];
+      return (draw ? roadDrawLines(pieces) : pieces).map(line => ({
+      type: 'Feature', properties: { name: road.name.replace(/^the /, ''), index: i, followed: !!road.on }, geometry: { type: 'LineString', coordinates: line }
+      }));
+    }));
+  }
+  function nearbyRoadPoints() {
+    if (setupView?.located === false) return [];
+    // Discovery's 1 km distance is from the selected dot; the camera still keeps its existing rounded centre.
+    const [lon, lat] = setupView?.point || setupView?.center || [APP.place.lon, APP.place.lat];
+    if (anchorCache?.revision === routeRevision && anchorCache.lat === lat && anchorCache.lon === lon && anchorCache.roads === APP.roads) return anchorCache.points;
+    const metres = KM_PER_DEG * 1000, eastScale = metres * Math.cos(lat * Math.PI / 180);
+    const points = roadList().flatMap((road, i) => {
+      let closest = null;
+      for (const line of routes.get(routeKey(road, i)) || []) for (let j = 1; j < line.length; j++) {
+        const a = line[j - 1], b = line[j], x = (a[0] - lon) * eastScale, y = (a[1] - lat) * metres;
+        const dx = (b[0] - a[0]) * eastScale, dy = (b[1] - a[1]) * metres, length = dx * dx + dy * dy;
+        const t = length ? Math.max(0, Math.min(1, -(x * dx + y * dy) / length)) : 0;
+        const distance = Math.hypot(x + t * dx, y + t * dy);
+        if (!closest || distance < closest.distance) closest = { road, index: i, distance, point: [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])] };
+      }
+      return closest && (!setupView || closest.distance <= SETUP_FRAME_M) ? [closest] : [];
+    });
+    anchorCache = { revision: routeRevision, lat, lon, roads: APP.roads, points };
+    return points;
+  }
+  function worldZoom() {
+    const box = $('nb-map');
+    if (!box?.clientWidth || !box.clientHeight) return 0;
+    return Math.max(WORLD_MIN_ZOOM, Math.log2(Math.min(box.clientWidth, box.clientHeight * WORLD_ASPECT) / WORLD_TILE_PX));
+  }
+  function inspectionZoom() {
+    const box = map.getContainer();
+    const center = setupView?.center || map.getCenter().toArray();
+    const home = setupView?.point || [APP.place.lon, APP.place.lat];
+    const roads = nearbyRoadPoints();
+    const source = setupView ? roads.find(r => r.index === illustration?.sourceIndex) : roads.find(r => r.road.on);
+    const points = [home, source?.point].filter(Boolean);
+    if (!setupView && !map.getBounds().contains(home)) return map.getZoom(); // Keep a neighborhood the viewer panned to.
+    const fit = window.HomeAirMapReveal.inspectionZoom(center, points, box.clientWidth, box.clientHeight);
+    return setupView ? fit : Math.min(fit, map.getZoom() + 1);
+  }
+  function flatZoom() {
+    if (!setupView) return SETUP_FLAT_ZOOM;
+    if (setupView.located === false) return setupView.zoom ?? worldZoom();
+    const box = $('nb-map'), width = box?.clientWidth;
+    if (!width) return SETUP_FLAT_ZOOM;
+    const cssHeight = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(box).getPropertyValue('--setup-map-flat-height')) : 0;
+    const height = cssHeight || SETUP_FLAT_HEIGHT[width < PHONE_PX ? 'phone' : 'wide'];
+    const key = JSON.stringify([setupView.center, setupView.point, routeRevision, width, height, roadList().map(routeKey)]);
+    // Reveal frames read this pose repeatedly; scan route vertices only when actual framing inputs change.
+    if (flatFrame?.key === key) return flatFrame.zoom;
+    const [lon, lat] = setupView.center;
+    const mercatorY = latitude => Math.log(Math.tan(Math.PI / 4 + latitude * Math.PI / 360)) / (2 * Math.PI);
+    let zoom = SETUP_FLAT_ZOOM;
+    const points = nearbyRoadPoints().map(row => row.point);
+    if (setupView.point) points.push(setupView.point);
+    for (const point of points) {
+      const x = Math.abs(point[0] - lon) / 360, y = Math.abs(mercatorY(point[1]) - mercatorY(lat));
+      if (x) zoom = Math.min(zoom, Math.log2(Math.max(1, width / 2 - SETUP_MAP_PAD_PX) / (WORLD_TILE_PX * x)));
+      if (y) zoom = Math.min(zoom, Math.log2(Math.max(1, height / 2 - SETUP_MAP_PAD_PX) / (WORLD_TILE_PX * y)));
+    }
+    flatFrame = { key, zoom };
+    return zoom;
+  }
+  function labelPlacement(point, home) {
+    const pixel = map.project(point), near = Math.abs(pixel.x - home.x) < SETUP_LABEL_HOME_PX && Math.abs(pixel.y - home.y) < SETUP_LABEL_HOME_PX;
+    return { anchor: pixel.x < map.getContainer().clientWidth / 2 ? 'top-left' : 'top-right',
+      offset: SETUP_LABEL_OFFSET[near ? 'near' : 'other'] };
+  }
+  function roadLabelFeatures() {
+    const home = map.project(setupView.point || setupView.center);
+    labelFeatures = fc(nearbyRoadPoints().map(({ road, index, point }) => ({ type: 'Feature',
+      properties: { name: road.name.replace(/^the /, ''), index, followed: !!road.on, ...labelPlacement(point, home) },
+      geometry: { type: 'Point', coordinates: point } })));
+    return labelFeatures;
+  }
+  function updateLabelAnchors() {
+    if (!setupView || !map || !labelFeatures) return;
+    let changed = false;
+    const home = map.project(setupView.point || setupView.center);
+    for (const feature of labelFeatures.features) {
+      const placement = labelPlacement(feature.geometry.coordinates, home);
+      if (feature.properties.anchor !== placement.anchor || feature.properties.offset !== placement.offset) {
+        Object.assign(feature.properties, placement); changed = true;
+      }
+    }
+    // Project only cached points; update the source only when a name changes sides or marker separation.
+    if (changed && map.getSource('setup-road-labels')) map.getSource('setup-road-labels').setData(labelFeatures);
+  }
+  function dismissRoad() {
+    if (!callout) return;
+    callout.root.remove(); callout = null;
+    if (map?.getLayer('bqe-label')) map.setFilter('bqe-label', null);
+    outlineRoad();
+  }
+  const selectionFilter = (index = -1) => ['==', ['get', 'index'], index];
+  function outlineRoad(index) {
+    if (map?.getLayer('setup-road-selection')) map.setFilter('setup-road-selection', selectionFilter(index));
+  }
+  function positionCallout() {
+    if (!callout) return;
+    const { root, label, leader, point } = callout, box = map.getContainer();
+    const { x, y } = map.project(point), w = box.clientWidth, h = box.clientHeight;
+    root.hidden = x < 0 || y < 0 || x > w || y > h;
+    if (root.hidden) return;
+    root.style.transform = `translate(${x}px, ${y}px)`;
+    const lw = label.offsetWidth, lh = label.offsetHeight;
+    const home = map.project(setupView.point || setupView.center);
+    const avoid = [[home.x - 45, home.y - 9, home.x + 45, home.y + 35], [0, 0, 44, 76]];
+    if (document.body.dataset.revealing !== 'true') avoid.push([w - 155, 0, w, 60]);
+    const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+    const offsets = [-lw - CALLOUT_GAP, CALLOUT_GAP].flatMap(dx => [-lh - CALLOUT_GAP, CALLOUT_GAP].map(dy => [dx, dy]));
+    if (callout.automatic && illustration) {
+      // Leave room to see the example grow from the source toward the selected point.
+      const pad = REVEAL_CALLOUT_GAP;
+      avoid.push([Math.min(x,home.x)-pad, Math.min(y,home.y)-pad, Math.max(x,home.x)+pad, Math.max(y,home.y)+pad]);
+      offsets.push([-lw/2, -lh-pad], [-lw/2, pad], [-lw-pad, -lh/2], [pad, -lh/2]);
+    }
+    let best;
+    for (const [dx, dy] of offsets) {
+      const left = clamp(x + dx, EDGE_PX, w - lw - EDGE_PX), top = clamp(y + dy, EDGE_PX, h - lh - EDGE_PX);
+      const endX = clamp(x, left, left + lw) - x, endY = clamp(y, top, top + lh) - y;
+      const overlap = avoid.reduce((sum, [l,t,r,b]) => sum + Math.max(0, Math.min(r,left+lw)-Math.max(l,left))*Math.max(0, Math.min(b,top+lh)-Math.max(t,top)), 0);
+      const score = overlap + (callout.automatic ? Math.hypot(endX, endY) : Math.abs(left - x - dx) + Math.abs(top - y - dy));
+      if (!best || score < best.score) best = { left, top, endX, endY, score };
+    }
+    label.style.transform = `translate(${best.left-x}px, ${best.top-y}px)`;
+    leader.style.width = Math.hypot(best.endX, best.endY) + 'px';
+    leader.style.transform = `rotate(${Math.atan2(best.endY, best.endX)}rad)`;
+  }
+  function selectRoad(index, automatic = false) {
+    if (!map || document.body.dataset.mapReady !== '1') { dismissRoad(); return; }
+    const row = setupView && nearbyRoadPoints().find(r => r.index === index);
+    if (!row) { dismissRoad(); return; }
+    if (callout?.index === index && callout.automatic === automatic) return;
+    dismissRoad();
+    const root = document.createElement('div'), label = document.createElement('div'), leader = document.createElement('i');
+    const title = document.createElement('strong'), details = document.createElement('span');
+    root.className = 'map-road-anchor'; root.dataset.followed = String(row.road.on);
+    label.className = 'map-road-callout'; leader.className = 'map-road-leader';
+    title.textContent = row.road.name; details.textContent = automatic ? row.road.band || '' : [row.road.band, row.road.reason].filter(Boolean).join(' · ');
+    label.append(title, details); root.append(leader, label); map.getContainer().append(root);
+    callout = { root, label, leader, index, automatic, point: row.point };
+    if (map.getLayer('bqe-label')) map.setFilter('bqe-label', ['!=', ['get', 'index'], index]);
+    if (!automatic) outlineRoad(index);
+    positionCallout();
+  }
+  function setupRoadInteraction() {
+    map.on('move', () => { updateLabelAnchors(); positionCallout(); });
+    map.on('resize', () => { updateLabelAnchors(); positionCallout(); });
+    const roadAt = point => {
+      if (!map.getLayer('bqe-label')) return null;
+      const region = [[point.x-ROAD_HIT_PX, point.y-ROAD_HIT_PX], [point.x+ROAD_HIT_PX, point.y+ROAD_HIT_PX]];
+      const hit = map.queryRenderedFeatures(region, { layers: ['bqe-label', 'bqe', 'roads-listed'] })[0];
+      return hit?.properties.index;
+    };
+    map.on('click', event => {
+      if (document.body.dataset.revealing !== 'true') selectRoad(roadAt(event.point));
+    });
+    if (window.matchMedia?.('(hover: hover)').matches) {
+      map.on('mousemove', event => {
+        if (document.body.dataset.revealing === 'true') return;
+        const index = roadAt(event.point);
+        map.getCanvas().style.cursor = index != null ? 'pointer' : '';
+        if (index != null) selectRoad(index);
+      });
+    }
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') dismissRoad(); });
   }
   // Paint every followed road's plume into one canvas, placed on the map as an image: overlapping pieces of a road (two
   // carriageways, clipped ways) never stack into darker stripes, and the edge is soft. Painted again only when the wind,
@@ -108,11 +354,12 @@ var NBMAP = (() => {
   function paintPlume() {
     const colour = mapExhaust(skyColour(), theme());
     document.documentElement.style.setProperty('--map-exhaust', colour);   // the key's swatches
-    const flags = (data.roads || []).map(r => [r.name, plumeKind(r), r.reach_m]);
-    const sig = JSON.stringify([data.wind, flags, colour, [...routes.keys()]]);
+    const flags = (data.roads || []).map(r => [r.index, plumeKind(r), r.reach_m]);
+    const sig = JSON.stringify([data.wind, flags, colour, routePlace, routeRevision]);
     if (sig === painted && canvas) return false;
     painted = sig;
-    const px_ = data.wind == null ? EMPTY_PLUME_PX : $('nb-map').clientWidth < PHONE_PX ? CANVAS_PX.phone : CANVAS_PX.wide;
+    const hasField = Number.isFinite(data.wind) && flags.some(([,kind,reach]) => kind && reach > 0) && routes.size;
+    const px_ = !hasField ? EMPTY_PLUME_PX : $('nb-map').clientWidth < PHONE_PX ? CANVAS_PX.phone : CANVAS_PX.wide;
     if (!canvas || canvas.width !== px_) {
       const make = () => Object.assign(document.createElement('canvas'), { width: px_, height: px_ });
       canvas = make(); work = { band: make(), acc: make(), tint: make() };
@@ -122,29 +369,30 @@ var NBMAP = (() => {
     const lat = setupView ? setupView.center[1] : APP.place.lat, lon = setupView ? setupView.center[0] : APP.place.lon;
     const kLat = 1 / KM_PER_DEG, kLon = kLat / Math.cos(lat * Math.PI / 180), half = FRAME_KM / 2;
     frame = { w: lon - half * kLon, e: lon + half * kLon, n: lat + half * kLat, s: lat - half * kLat };
-    if (data.wind == null) return true;
+    if (!hasField) return true;
     const px = ([lo, la]) => [(lo - frame.w) / (frame.e - frame.w) * N, (frame.n - la) / (frame.n - frame.s) * N];
     const mPerPx = FRAME_KM * 1000 / N, to = (data.wind + 180) * Math.PI / 180;
     const greyed = `rgb(${hslToRgb(colour).map(v => Math.round(v + (GREY[theme()] - v) * AWAY_GREY)).join(' ')})`;   // carried away: toward grey
-    const lines = name => roadList().flatMap((road, i) => road.on && road.name === name ? routes.get(routeKey(road, i)) || [] : []);
+    const roads = roadList();
     const sweep = (pieces, km) => pieces.forEach(line => {   // one piece of the road swept km downwind, as a closed path
       const moved = line.map(([lo, la]) => [lo + Math.sin(to) * km * kLon, la + Math.cos(to) * km * kLat]);
       b.beginPath(); [...line, ...moved.reverse()].map(px).forEach(([x, y], i) => i ? b.lineTo(x, y) : b.moveTo(x, y)); b.closePath();
       b.fill(); b.stroke();   // the swept shape leaves gaps where a line bends: a stroke of its outline closes them
     });
     (data.roads || []).forEach(r => {
-      const pieces = lines(r.name), reach = (r.reach_m || 500) / 1000;
+      const road = roads[r.index], pieces = road?.on ? routes.get(routeKey(road, r.index)) || [] : [], reach = r.reach_m / 1000;
       const kind = plumeKind(r);
-      if (!pieces.length || !kind) return;   // a quiet road blowing toward home: no plume (home.js plumeKind)
+      const toward = r.reaching;
+      if (!pieces.length || !kind || !(reach > 0)) return;
       A.clearRect(0, 0, N, N);
       if (kind === 'near') {   // light wind: one band along the road, NEAR_KM each side
         b.clearRect(0, 0, N, N); b.strokeStyle = '#000'; b.lineWidth = 2 * NEAR_KM * 1000 / mPerPx; b.lineCap = b.lineJoin = 'round';
         pieces.forEach(line => { b.beginPath(); line.map(px).forEach(([x, y], i) => i ? b.lineTo(x, y) : b.moveTo(x, y)); b.stroke(); });
         A.save(); A.filter = `blur(${NEAR_KM * 1000 * AWAY_BLUR * BLUR_SHARE * 4 / mPerPx}px)`; A.globalAlpha = STEPS * STEP_ALPHA * .6; A.drawImage(work.band, 0, 0); A.restore();
       } else {
-        const blur = reach * 1000 * BLUR_SHARE * (r.reaching ? 1 : AWAY_BLUR) / mPerPx, tail = TAIL_TO[r.why === 'calm' ? 'calm' : 'day'];
+        const blur = reach * 1000 * BLUR_SHARE * (toward ? 1 : AWAY_BLUR) / mPerPx, tail = TAIL_TO[r.why === 'calm' ? 'calm' : 'day'];
         const steps = [...Array(STEPS).keys()].map(k => [reach * (k + 1) / STEPS, STEP_ALPHA])
-          .concat(kind === 'far' ? [] : [...Array(TAIL).keys()].map(k => [reach * (1 + (tail - 1) * (k + 1) / TAIL), TAIL_ALPHA]));   // a far road: no tail toward the home
+          .concat(kind === 'far' || illustrative() ? [] : [...Array(TAIL).keys()].map(k => [reach * (1 + (tail - 1) * (k + 1) / TAIL), TAIL_ALPHA]));   // illustrations stop at their declared model reach
         steps.forEach(([km, alpha]) => {
           b.clearRect(0, 0, N, N); b.fillStyle = b.strokeStyle = '#000'; b.lineWidth = 2;
           sweep(pieces, km);
@@ -152,9 +400,9 @@ var NBMAP = (() => {
         });
       }
       t.clearRect(0, 0, N, N); t.globalCompositeOperation = 'source-over'; t.drawImage(work.acc, 0, 0);
-      t.globalCompositeOperation = 'source-in'; t.fillStyle = r.reaching ? colour : greyed;
+      t.globalCompositeOperation = 'source-in'; t.fillStyle = toward ? colour : greyed;
       t.fillRect(0, 0, N, N); t.globalCompositeOperation = 'source-over';
-      ctx.save(); ctx.globalAlpha = r.reaching ? 1 : AWAY[theme()]; ctx.drawImage(work.tint, 0, 0); ctx.restore();
+      ctx.save(); ctx.globalAlpha = toward ? 1 : AWAY[theme()]; ctx.drawImage(work.tint, 0, 0); ctx.restore();
     });
     return true;
   }
@@ -170,18 +418,28 @@ var NBMAP = (() => {
   function addLayers() {
     const dark = theme() === 'dark', ink = dark ? '#ececef' : '#18181b', halo = dark ? '#17181c' : '#ffffff';
     const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    const sourceColour = css(setupView ? detailPhase >= 2 ? '--setup-road-source' : '--accent' : '--muted');
+    const otherColour = css(setupView ? '--setup-road-other' : '--soft');
     // The plume above every base-map layer that draws ground, water and roads, below the labels after them: roads never
     // cut through the exhaust, and street names stay on top (the styles put a few labels, such as water names, early).
     painted = ''; setPlume();
     const base = map.getStyle().layers || [], lastGround = base.reduce((k, l, i) => l.type !== 'symbol' ? i : k, -1);
     const firstLabel = base.slice(lastGround + 1).find(l => l.type === 'symbol');
     map.addLayer({ id: 'plume', type: 'raster', source: 'plume', paint: { 'raster-fade-duration': 0 } }, firstLabel && firstLabel.id);
-    map.addSource('bqe', { type: 'geojson', data: roadFeatures() });   // empty road sources let switches update the lines without rebuilding the map
-    map.addLayer({ id: 'bqe-case', type: 'line', source: 'bqe', paint: { 'line-color': halo, 'line-width': 8 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
-    map.addLayer({ id: 'roads-listed', type: 'line', source: 'bqe', filter: ['==', ['get', 'followed'], false],
-      paint: { 'line-color': css('--soft'), 'line-width': 2.5, 'line-dasharray': [2, 2] }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
-    map.addLayer({ id: 'bqe', type: 'line', source: 'bqe', filter: ['==', ['get', 'followed'], true],
-      paint: { 'line-color': css(setupView ? '--accent' : '--muted'), 'line-width': 4 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
+    map.addSource('bqe', { type: 'geojson', data: roadFeatures() });
+    if (setupView) map.addSource('setup-road-draw', { type: 'geojson', data: roadFeatures(true), lineMetrics: true });
+    const roadSource = setupView ? 'setup-road-draw' : 'bqe';
+    map.addLayer({ id: 'bqe-case', type: 'line', source: roadSource, paint: { 'line-color': halo,
+      'line-width': setupView ? ['case', ['get', 'followed'], 8, 4] : 8 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
+    if (setupView) map.addLayer({ id: 'setup-road-selection', type: 'line', source: 'bqe', filter: selectionFilter(), paint: {
+      'line-color': css('--accent'), 'line-width': ['case', ['get', 'followed'], ROAD_SELECTION_WIDTH.followed, ROAD_SELECTION_WIDTH.listed]
+    }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
+    map.addLayer({ id: 'roads-listed', type: 'line', source: roadSource, filter: ['==', ['get', 'followed'], false],
+      paint: { 'line-color': otherColour, 'line-width': setupView ? 2.25 : 2.5,
+        ...(setupView ? { 'line-opacity': .65 } : { 'line-dasharray': [2, 2] }) }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
+    map.addLayer({ id: 'bqe', type: 'line', source: roadSource, filter: ['==', ['get', 'followed'], true],
+      paint: { 'line-color': sourceColour, 'line-width': 4,
+        ...(setupView ? { 'line-color-transition': { duration: 0 } } : {}) }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
     map.addSource('mons', { type: 'geojson', data: monitors() });
     map.addLayer({ id: 'mons', type: 'circle', source: 'mons', paint: {
       'circle-radius': ['+', 6, ['min', 10, ['*', ['get', 'pm'], .9]]],
@@ -191,53 +449,74 @@ var NBMAP = (() => {
       'circle-stroke-width': ['case', ['boolean', ['feature-state', 'hl'], false], 3, 2] } });
     map.addLayer({ id: 'mons-label', type: 'symbol', source: 'mons', layout: { 'text-field': ['get', 'label'], 'text-size': 11, 'text-font': ['Noto Sans Bold'], 'text-offset': [0, -1.6], 'text-allow-overlap': true },
       paint: { 'text-color': ink, 'text-halo-color': halo, 'text-halo-width': 2 } });
-    if (data.you) {
-      map.addSource('you', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'Point', coordinates: [data.you.longitude, data.you.latitude] } } });
+    if (!setupView) {
+      map.addSource('you', { type: 'geojson', data: ownMonitor() });
       map.addLayer({ id: 'you', type: 'circle', source: 'you', paint: { 'circle-radius': 9, 'circle-color': dark ? '#7fd3e6' : '#1c7488', 'circle-stroke-color': halo, 'circle-stroke-width': 3 } });
-      map.addLayer({ id: 'you-label', type: 'symbol', source: 'you', layout: { 'text-field': YOU + ' · ' + pmLabel(nbPm(data.you)), 'text-size': 12, 'text-font': ['Noto Sans Bold'], 'text-offset': [0, 1.5], 'text-allow-overlap': true },
+      map.addLayer({ id: 'you-label', type: 'symbol', source: 'you', layout: { 'text-field': ['get', 'label'], 'text-size': 12, 'text-font': ['Noto Sans Bold'], 'text-offset': [0, 1.5], 'text-allow-overlap': true },
         paint: { 'text-color': dark ? '#7fd3e6' : '#1c7488', 'text-halo-color': halo, 'text-halo-width': 2.5 } });
     }
     // each road's short name ("BQE"), above the monitors' dots so they never cover it
-    map.addLayer({ id: 'bqe-label', type: 'symbol', source: 'bqe', layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-size': 12, 'text-font': ['Noto Sans Bold'], 'symbol-spacing': 500 },
-      paint: { 'text-color': css('--soft'), 'text-halo-color': halo, 'text-halo-width': 2 } });
+    if (setupView) map.addSource('setup-road-labels', { type: 'geojson', data: roadLabelFeatures() });
+    map.addLayer({ id: 'bqe-label', type: 'symbol', source: setupView ? 'setup-road-labels' : 'bqe', layout: {
+      'text-field': ['get', 'name'], 'text-size': 12, 'text-font': ['Noto Sans Bold'],
+      ...(setupView ? { 'symbol-placement': 'point', 'text-max-width': 10, 'text-anchor': ['get', 'anchor'],
+        'text-radial-offset': ['get', 'offset'], 'text-line-height': 1.1, 'text-padding': 0,
+        'symbol-sort-key': ['case', ['get', 'followed'], 0, 1] } : { 'symbol-placement': 'line', 'symbol-spacing': 500 }) },
+      paint: { 'text-color': setupView ? ['case', ['get', 'followed'], css('--soft'), css('--muted')] : css('--soft'), 'text-halo-color': halo, 'text-halo-width': 2 } });
     setupArea();
+    // Road names take collision priority over distance annotations; the selected point keeps first priority.
+    if (setupView && map.getLayer('setup-area-label')) map.moveLayer('bqe-label', 'setup-area-label');
+    roadColours.set('bqe-case', halo);
+    roadColours.set('roads-listed', otherColour);
+    roadColours.set('bqe', sourceColour);
+    setRoadProgress(roadProgress, true);
     showDetail(detailPhase);
   }
 
-  const areaFeature = () => fc(setupView.point ? [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: setupView.point } }] : []);
+  const areaPoint = () => setupView ? setupView.point : [APP.place.lon, APP.place.lat];
+  const areaFeature = () => fc(areaPoint() ? [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: areaPoint() } }] : []);
   function distanceRings() {
-    if (!setupView.point) return fc([]);
-    const [lon, lat] = setupView.point.map(value => value * Math.PI / 180);
+    if (!areaPoint()) return fc([]);
+    const [lon, lat] = areaPoint().map(value => value * Math.PI / 180);
     const pointAt = (radius, bearing) => {
       const arc = radius / EARTH_RADIUS_M;
       const y = Math.asin(Math.sin(lat) * Math.cos(arc) + Math.cos(lat) * Math.sin(arc) * Math.cos(bearing));
       const x = lon + Math.atan2(Math.sin(bearing) * Math.sin(arc) * Math.cos(lat), Math.cos(arc) - Math.sin(lat) * Math.sin(y));
       return [x * 180 / Math.PI, y * 180 / Math.PI];
     };
-    return fc((setupView.rings || []).flatMap(radius => [
-      { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: Array.from({ length: RING_SEGMENTS + 1 }, (_, i) => pointAt(radius, i / RING_SEGMENTS * 2 * Math.PI)) } },
+    return fc((setupView?.rings || APP.distance_rings_m || []).flatMap(radius => [
+      { type: 'Feature', properties: { guide: radius === illustration?.reach_m }, geometry: { type: 'LineString', coordinates: Array.from({ length: RING_SEGMENTS + 1 }, (_, i) => pointAt(radius, i / RING_SEGMENTS * 2 * Math.PI)) } },
       { type: 'Feature', properties: { label: radius >= 1000 ? radius / 1000 + ' km' : radius + ' m' }, geometry: { type: 'Point', coordinates: pointAt(radius, Math.PI / 4) } }
     ]));
   }
   function setupArea() {
-    if (!setupView || APP.place.lat == null) return;
+    if (APP.place.lat == null || (!setupView && APP.public && !APP.public.error)) return;
+    const rings = distanceRings(), ring = rings.features.find(feature => feature.properties.guide);
+    const fill = fc(ring ? [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring.geometry.coordinates] } }] : []);
     if (map.getSource('setup-area')) {
       map.getSource('setup-area').setData(areaFeature());
-      map.getSource('setup-rings').setData(distanceRings()); return;
+      map.getSource('setup-rings').setData(rings);
+      map.getSource('setup-area-fill').setData(fill); return;
     }
     const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    map.addSource('setup-rings', { type: 'geojson', data: distanceRings() });
+    // The light wash marks the existing distance ring; it is not an exposure boundary.
+    map.addSource('setup-area-fill', { type: 'geojson', data: fill });
+    map.addLayer({ id: 'setup-area-fill', type: 'fill', source: 'setup-area-fill', paint: {
+      'fill-color': css('--setup-map-area') || css('--accent'), 'fill-opacity': Number(css('--setup-map-area-opacity')) } }, 'plume');
+    map.addSource('setup-rings', { type: 'geojson', data: rings });
     map.addLayer({ id: 'setup-rings', type: 'line', source: 'setup-rings', filter: ['==', '$type', 'LineString'], paint: {
-      'line-color': css('--accent'), 'line-width': 1, 'line-opacity': .45 } }, 'bqe-case');
+      'line-color': css('--accent'),
+      'line-width': ['case', ['get', 'guide'], SETUP_RING_WIDTH.guide, SETUP_RING_WIDTH.other],
+      'line-opacity': ['case', ['get', 'guide'], SETUP_RING_OPACITY.guide, SETUP_RING_OPACITY.other] } }, 'bqe-case');
     map.addLayer({ id: 'setup-ring-labels', type: 'symbol', source: 'setup-rings', filter: ['==', '$type', 'Point'], layout: {
-      'text-field': ['get', 'label'], 'text-size': 11, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': true },
+      'text-field': ['get', 'label'], 'text-size': 11, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': false },
       paint: { 'text-color': css('--soft'), 'text-halo-color': css('--card'), 'text-halo-width': 2 } });
     map.addSource('setup-area', { type: 'geojson', data: areaFeature() });
     map.addLayer({ id: 'setup-area', type: 'circle', source: 'setup-area', paint: {
       'circle-radius': 6, 'circle-color': css('--accent'),
       'circle-stroke-color': css('--card'), 'circle-stroke-width': 2 } });
     map.addLayer({ id: 'setup-area-label', type: 'symbol', source: 'setup-area', layout: {
-      'text-field': 'Selected location', 'text-size': 12, 'text-font': ['Noto Sans Bold'], 'text-offset': [0, 1.7], 'text-allow-overlap': true },
+      'text-field': setupView ? 'Selected location' : 'Approximate home area', 'text-size': 12, 'text-font': ['Noto Sans Bold'], 'text-offset': [0, setupView ? 1.7 : -1.7], 'text-allow-overlap': !!setupView },
       paint: { 'text-color': css('--ink'), 'text-halo-color': css('--card'), 'text-halo-width': 2 } });
   }
 
@@ -245,22 +524,50 @@ var NBMAP = (() => {
   function create() {
     const box = $('nb-map');
     // centered on the block, at a neighborhood scale: the nearby road and the closest monitors in view
-    const home = setupView ? setupView.center : data.you ? [data.you.longitude, data.you.latitude] : [APP.place.lon, APP.place.lat];
-    const zoom = setupView ? setupView.zoom : box.clientWidth < PHONE_PX ? ZOOM_PHONE : ZOOM_WIDE;
+    const home = setupView ? setupView.center : [APP.place.lon, APP.place.lat];
+    const zoom = setupView ? flatZoom() : box.clientWidth < PHONE_PX ? ZOOM_PHONE : ZOOM_WIDE;
     try {
-      map = new maplibregl.Map({ container: box, style: STYLE[theme()], center: home, zoom, attributionControl: false, dragRotate: false });
+      map = new maplibregl.Map({ container: box, style: STYLE[theme()], center: home, zoom, minZoom: WORLD_MIN_ZOOM, attributionControl: false, dragRotate: false });
+      if (window.HomeAirMapReveal) revealRenderer = window.HomeAirMapReveal.create(map, {
+        dashboard: !setupView, center: () => setupView?.center || [APP.place.lon, APP.place.lat],
+        flatZoom, inspectionZoom,
+        roadProgress: setRoadProgress,
+        buildingColor: () => getComputedStyle(document.documentElement).getPropertyValue('--line-strong').trim(),
+        reset: () => { if (setupView) document.dispatchEvent(new Event('homeair-map-reveal-reset')); },
+        color: () => hslToRgb(mapExhaust(skyColour(), theme())),
+        windColor: () => (getComputedStyle(box).color.match(/[\d.]+/g)||[]).slice(0,3).map(Number),
+        plume: () => canvas && frame ? {image:canvas,corners:plumeCorners(),signature:painted} : null,
+        air: () => ({ wind:data.wind, sources:roadList().map((road,i) => {
+          const current=roadFlags(i);
+          const kind=current ? plumeKind(current) : null;
+          return { on:road.on, lines:routes.get(routeKey(road,i)) || [],
+            kind, reach_m:current?.reach_m,
+            extent_m:illustrative()?(current?.reach_m||0):kind==='near'?NEAR_KM*1000:(current?.reach_m||0)*(kind==='far'?1:TAIL_TO[current?.why==='calm'?'calm':'day']) };
+        }) })
+      });
       document.addEventListener('sky-exhaust-colour', recolourPlume);   // the sky's exhaust colour changes with the weather and the hour
     } catch (e) {
       box.innerHTML = '<p class="nb-map-msg">' + (setupView ? 'The map needs WebGL. You can still save a location and use the road list.' : 'The map needs WebGL, which this browser has turned off. The table below has every monitor.') + '</p>';
       document.body.dataset.mapReady = 'none'; map = null; return;
     }
-    if (!setupView) fitNearest(home, zoom);
+    if (!setupView) { fitNearest(home, zoom); bindDashboardControls(); }
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-left');
-    map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: roadList().length ? 'Wind: Open-Meteo' : undefined }), 'bottom-right');
+    map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: !setupView && roadList().length ? 'Wind: Open-Meteo' : undefined }), 'bottom-right');
     map.on('load', () => box.querySelectorAll('.maplibregl-compact-show').forEach(el => el.classList.remove('maplibregl-compact-show')));   // credits folded into the ⓘ
     map.scrollZoom.disable();
-    map.on('style.load', addLayers);
-    map.once('idle', () => { document.body.dataset.mapReady = '1'; });   // scripts/screenshot.sh waits for this
+    map.on('style.load', () => {
+      clearTimeout(setupFailureTimer);
+      addLayers(); revealRenderer?.style(); replacingStyle = false;
+      if (setupView) document.body.dataset.mapReady = '1';
+      else { revealRenderer?.finish(); updateDashboardControls(); }
+    });
+    if (setupView) {
+      setupRoadInteraction();
+      map.on('error', event => {
+        if (!map.getStyle()?.layers?.length && !event.tile && !event.sourceId) document.body.dataset.mapReady = 'none';
+      });
+    }
+    map.once('idle', () => { if (map.getLayer('bqe')) document.body.dataset.mapReady = '1'; });   // scripts/screenshot.sh waits for this
     map.on('mousemove', 'mons', e => { const id = e.features[0].id; if (hoverId !== id) highlight(id); });
     map.on('mouseleave', 'mons', () => highlight(null));
   }
@@ -284,44 +591,195 @@ var NBMAP = (() => {
     if (map && map.getSource('mons')) map.setFeatureState({ source: 'mons', id }, { hl: true });
     const row = document.querySelector(`#nb tr[data-id="${id}"]`); if (row) row.classList.add('hl');
   }
+  function updateDashboardControls() {
+    const controls = $('nb-map-controls');
+    if (!controls || setupView) return;
+    controls.hidden = !revealRenderer;
+    $('nb-view-2d').setAttribute('aria-pressed', String(!dashboard3D));
+    $('nb-view-3d').setAttribute('aria-pressed', String(dashboard3D));
+    const motion = $('nb-map-motion');
+    motion.hidden = matchMedia('(prefers-reduced-motion: reduce)').matches || !['wind','near'].includes(exhaustKind());
+    motion.setAttribute('aria-pressed', String(dashboardPaused));
+    motion.title = dashboardPaused ? 'Resume map animation' : 'Pause map animation';
+    motion.setAttribute('aria-label', motion.title);
+    const slider = $('nb-forecast'), index = forecastFrames.findIndex(row => row.time === forecastTime) + 1;
+    $('nb-timeline').hidden = !forecastFrames.length;
+    slider.max = forecastFrames.length; slider.value = index;
+    const time = index ? new Intl.DateTimeFormat('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: TZ }).format(new Date(forecastTime)) : '';
+    const label = index ? 'Forecast · ' + time : 'Now';
+    $('nb-forecast-time').textContent = label;
+    slider.setAttribute('aria-valuetext', label); $('nb-now').hidden = !index;
+    for (const id of ['mons', 'mons-label', 'you', 'you-label']) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', index ? 'none' : 'visible');
+    }
+    $('nb-key-public').hidden = !!index || !actualData.others.length;
+    $('nb-key-you').hidden = !!index || !actualData.you;
+    $('nb-readings-time').hidden = !index || (!actualData.you && !actualData.others.length);
+  }
+  function dashboardWords() {
+    const speed = forecastTime ? forecastFrames.find(row => row.time === forecastTime)?.wind_speed : actualData.speed;
+    const wind = Number.isFinite(data.wind) && Number.isFinite(speed) ? { from: data.wind, kmh: speed } : null;
+    if (typeof renderRoadWords === 'function') renderRoadWords(data.roads, wind, forecastTime);
+  }
+  function selectHour(index) {
+    forecastTime = forecastFrames[index-1]?.time || null;
+    updateIllustration(); dashboardWords();
+    if (map.getSource('plume')) setPlume();
+    revealRenderer?.refresh(); updateDashboardControls();
+  }
+  function bindDashboardControls() {
+    if (!$('nb-map-controls')) return;
+    for (const threeD of [false, true]) $('nb-view-' + (threeD ? '3d' : '2d')).addEventListener('click', async () => {
+      if (dashboard3D === threeD) return;
+      const version = ++dashboardSwitch;
+      dashboard3D = threeD; updateDashboardControls();
+      try { const result = await set3D(threeD); if (version === dashboardSwitch) dashboard3D = result; }
+      catch (_) { if (version === dashboardSwitch) dashboard3D = false; }
+      finally { if (version === dashboardSwitch) updateDashboardControls(); }
+    });
+    $('nb-map-motion').addEventListener('click', () => {
+      dashboardPaused = !dashboardPaused;
+      if (dashboardPaused) revealRenderer?.suspend(); else revealRenderer?.resume();
+      updateDashboardControls();
+    });
+    $('nb-forecast').addEventListener('input', e => selectHour(Number(e.target.value)));
+    $('nb-now').addEventListener('click', () => { selectHour(0); $('nb-forecast').focus({ preventScroll: true }); });
+    matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', updateDashboardControls);
+  }
 
   // called by renderNeighborhood with the monitors on the table and the wind
-  function update(you, others, wind, roads = [], view = null) {
+  function update(you, others, wind, roads = [], view = null, frames = []) {
     if (view) setupView = view;   // Setup owns its initial camera; the dashboard keeps its existing defaults.
     if (APP.place.lat == null && !setupView) return;   // no place on the dashboard: no map
-    data = { you, others: others.map(n => ({ ...n, id: n.locationId })), wind, roads };
+    forecastFrames = !setupView && !(APP.public && !APP.public.error) ? frames : [];
+    if (!forecastFrames.some(row => row.time === forecastTime)) forecastTime = null;
+    const direction = Number.isFinite(wind?.kmh) ? wind.from : wind;
+    actualData = { you, others: others.map(n => ({ ...n, id: n.locationId })), wind: Number.isFinite(direction) ? direction : null, speed: wind?.kmh, roads };
+    updateIllustration();
+    if (!setupView) dashboardWords();
     const box = $('nb-map'); if (!box) return;
     if (!('IntersectionObserver' in window)) return draw();
     if (!update.watching) { update.watching = true; onVisible(box, draw); }
     else if (map) refresh();
   }
-  function draw() { load().then(() => { if (!map) create(); else refresh(); }).catch(() => { $('nb-map').innerHTML = '<p class="nb-map-msg">' + (setupView ? 'The map did not load. Your location and road list are still available.' : 'The map did not load. The table below has every monitor.') + '</p>'; document.body.dataset.mapReady = 'none'; }); }
+  function draw() {
+    if (setupView && typeof setTimeout === 'function') setupFailureTimer = setTimeout(() => {
+      if (!map?.getLayer('bqe')) document.body.dataset.mapReady = 'none';
+    }, READY_MS);
+    load().then(() => { if (!map) create(); else refresh(); }).catch(() => {
+      $('nb-map').innerHTML = '<p class="nb-map-msg">' + (setupView ? 'The map did not load. Your location and road list are still available.' : 'The map did not load. The table below has every monitor.') + '</p>';
+      document.body.dataset.mapReady = 'none';
+    });
+  }
   // every minute: new readings and wind, same map (no reload, no flash)
   function refresh() {
+    updateIllustration();
     if (!map || !map.getSource('mons')) return;
     if (map.getSource('plume')) setPlume();
     if (map.getSource('bqe')) map.getSource('bqe').setData(roadFeatures());
+    if (map.getSource('setup-road-draw')) map.getSource('setup-road-draw').setData(roadFeatures(true));
+    if (map.getSource('setup-road-labels')) map.getSource('setup-road-labels').setData(roadLabelFeatures());
     map.getSource('mons').setData(monitors());
+    map.getSource('you')?.setData(ownMonitor());
     setupArea();
+    revealRenderer?.refresh();
+    if (!setupView) updateDashboardControls();
   }
-  function theme_() { if (map) { map.setStyle(STYLE[theme()]); } }
+  function theme_() {
+    if (!map) return;
+    dismissRoad();
+    if (setupView) {
+      replacingStyle = true; document.body.dataset.mapReady = 'loading';
+      document.dispatchEvent(new Event('homeair-map-reveal-reset'));
+      // A style diff removes custom overlays without style.load; a full swap reinstalls them through that event.
+      map.setStyle(STYLE[theme()], { diff: false });
+    } else {
+      dashboardSwitch++; revealRenderer?.style();
+      map.setStyle(STYLE[theme()], { diff: false });
+    }
+  }
   function roadsChanged() { if (!loading) return Promise.resolve(); if (map) refresh(); return loadRoutes().then(() => { if (map) refresh(); }); }
   function camera(center, zoom, duration = 0) {
     if (setupView) setupView = { ...setupView, center, zoom };
     if (map) {
-      document.body.dataset.mapReady = 'loading';
-      map.once('idle', () => { document.body.dataset.mapReady = '1'; });
-      map.easeTo({ center, zoom, duration, essential: false });
+      if (!map.getLayer('bqe') && document.body.dataset.mapReady !== 'none') {
+        document.body.dataset.mapReady = 'loading';
+        map.once('idle', () => { if (map.getLayer('bqe')) document.body.dataset.mapReady = '1'; });
+      }
+      map.easeTo({ center, zoom, duration, pitch:0, bearing:0, essential: false });
     }
   }
   function showDetail(phase) {
     detailPhase = phase;
     if (!setupView || !map) return;
-    for (const id of ['bqe-case', 'bqe', 'roads-listed', 'bqe-label']) {
-      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', phase >= 1 ? 'visible' : 'none');
+    if (phase >= 1 && illustration && document.body.dataset.revealing === 'true') selectRoad(illustration.sourceIndex, true);
+    else if (callout?.automatic) dismissRoad();
+    // Discovery is teal; the source becomes copper as exhaust appears, without blending role colours.
+    const sourceColour = getComputedStyle(document.documentElement).getPropertyValue(phase >= 2 ? '--setup-road-source' : '--accent').trim();
+    if (roadColours.get('bqe') !== sourceColour) {
+      roadColours.set('bqe', sourceColour);
+      if (map.getLayer('bqe')) map.setPaintProperty('bqe', 'line-color', sourceColour);
+      setRoadProgress(roadProgress, true);
+    }
+    for (const id of ['bqe-case', 'setup-road-selection', 'bqe', 'roads-listed', 'bqe-label']) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', phase >= 1 && (id !== 'bqe-label' || roadProgress === 1) ? 'visible' : 'none');
     }
     if (map.getLayer('plume')) map.setLayoutProperty('plume', 'visibility', phase >= 2 ? 'visible' : 'none');
   }
-  return { update, highlight, theme: theme_, roadsChanged, mapExhaust, hslToRgb,
-    camera, detail: showDetail, resize: () => map && map.resize(), stop: () => map && map.stop() };
+  function setRoadProgress(progress, force = false) {
+    const next = Math.max(0, Math.min(1, progress));
+    if (!force && next === roadProgress) return;
+    roadProgress = next;
+    if (!setupView || !map) return;
+    for (const [id, colour] of roadColours) {
+      if (!map.getLayer(id)) continue;
+      // A single GPU cutoff advances along each original LineString; source geometry never changes per frame.
+      const gradient = next === 1 ? null : next === 0
+        ? ['interpolate', ['linear'], ['line-progress'], 0, 'transparent', 1, 'transparent']
+        : ['step', ['line-progress'], colour, next, 'transparent'];
+      map.setPaintProperty(id, 'line-gradient', gradient);
+    }
+    if (map.getLayer('bqe-label')) map.setLayoutProperty('bqe-label', 'visibility', detailPhase >= 1 && next === 1 ? 'visible' : 'none');
+  }
+  function set3D(threeD) {
+    if (!map || !revealRenderer?.view || !map.getLayer('bqe')) return Promise.resolve(false);
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    return Promise.resolve(revealRenderer.view(!!threeD, reduced ? 0 : VIEW_MS));
+  }
+  function ready() {
+    if (document.body.dataset.mapReady === 'none') return Promise.resolve(false);
+    if (!replacingStyle && map?.getLayer('bqe')) return Promise.resolve(true);
+    return new Promise(resolve => {
+      let finished = false;
+      const done = result => {
+        finished = true; clearTimeout(timer); map?.off('style.load', loaded);
+        if (!result && setupView) document.body.dataset.mapReady = 'none';
+        resolve(result);
+      };
+      const loaded = () => done(true);
+      const timer = setTimeout(() => done(false), READY_MS);
+      load().then(() => {
+        if (finished) return;
+        if (!map) done(false);
+        else if (!replacingStyle && map.getLayer('bqe')) done(true);
+        else map.once('style.load', loaded);
+      }, () => done(false));
+    });
+  }
+  function exhaustKind() {
+      if (!data || !Number.isFinite(data.wind)) return 'missing';
+      const kinds=roadList().flatMap((road,i)=>{
+        if(!road.on || !routes.get(routeKey(road,i))?.length)return [];
+        const row=roadFlags(i);return row?.reach_m>0 && plumeKind(row)?[plumeKind(row)]:[];
+      });
+      return kinds.length ? kinds.every(kind=>kind==='near')?'near':'wind' : 'none';
+  }
+  return { update, highlight, theme: theme_, roadsChanged, mapExhaust, hslToRgb, ready, worldZoom, selectRoad, exhaustKind,
+    prepareReveal: () => revealRenderer ? revealRenderer.prepare() : Promise.resolve(false),
+    playReveal: (phase, elapsed, total, offset) => revealRenderer?.play(phase, elapsed, total, offset),
+    endReveal: () => revealRenderer?.finish(),
+    set3D, flatZoom, illustration: () => illustration,
+    clearView: () => { dismissRoad(); revealRenderer?.destroy(); if (map) map.stop(); },
+    resultMotion: playing => playing ? revealRenderer?.resume() : revealRenderer?.suspend(),
+    camera, detail: showDetail, resize: () => map && map.resize(), stop: () => { revealRenderer?.pause(); if (map) map.stop(); } };
 })();

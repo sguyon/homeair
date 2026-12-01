@@ -36,6 +36,9 @@
 .sx-clear { padding: 8px 0 12px; }
 .sx-clear .sx-big { font-size: 32px; font-weight: 600; letter-spacing: -.02em; color: var(--good); line-height: 1.1; }
 .sx-clear .sx-sub { margin-top: 4px; font-size: 15px; color: var(--muted); }
+.sx-neutral .sx-big { color: var(--ink); }
+.sx-neutral a { color: var(--accent-ink); text-underline-offset: 2px; }
+.sx-neutral a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 
 /* the household's profiles, always there but quiet: three icons in the header line, the dot is the state */
 .sx-nh { display: flex; align-items: center; gap: 14px; text-transform: none; letter-spacing: 0; }

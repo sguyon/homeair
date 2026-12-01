@@ -85,7 +85,8 @@ def home_patch(text, selection):
 def public_state(cfg, progress, monitor_rows, capabilities):
     """One explicit browser contract; no path, serial, raw config or exact point."""
     view = public_view(cfg)
-    road_rows = [{**row, "reason": road_reason(road)} for row, road in zip(view["roads"], cfg.roads)]
+    road_rows = [{**row, "reason": road_reason(road), "illustration": road_illustration(road)}
+                 for row, road in zip(view["roads"], cfg.roads)]
     return {
         "place": view["place"],
         "profiles": view["profiles"],
@@ -121,6 +122,17 @@ def road_reason(road):
         'outside_main_range': f'Outside the {roads.PRIMARY_MAX_M} m range for main-road estimates.',
         'road_limit': f'Reference only: {roads.ROADS_MAX} other roads had priority.',
     }[road.selection]
+
+
+def road_illustration(road):
+    """Project a supported example condition, without sharing the saved wind arcs."""
+    if not road.on:
+        return None
+    if road.selection != "calm_highway" and road.toward:
+        return {"mode": "day", "reach_m": roads.REACH_M}
+    if road.toward_calm:
+        return {"mode": "calm", "reach_m": roads.CALM_REACH_M}
+    return None
 
 
 def monitor_rows(cfg, rows):

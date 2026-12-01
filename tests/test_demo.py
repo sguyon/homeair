@@ -295,7 +295,7 @@ def test_rush_story(c):
     assert profiles["sinus"]["ok"] is False and profiles["sinus"]["state"] == "Pollen at 2"
     ctx = c.get("/api/context?moment=rush").get_json()
     # Measured slow hours, with wind from the automatic SE side; the forecast turns away at 11.
-    assert ctx["roads"] == [{"name": "the BQE", "short": "BQE", "reaching": True, "strength": "peak",
+    assert ctx["roads"] == [{"index": 0, "name": "the BQE", "short": "BQE", "reaching": True, "strength": "peak",
                              "why": "slow", "side": "SE", "band": "within 500 m", "until": "2026-04-21T11:00:00-04:00",
                              "until_why": "wind", "wind_after": 290, "toward_home": True,
                              "light_wind": False, "reach_m": 500, "far_toward": False,

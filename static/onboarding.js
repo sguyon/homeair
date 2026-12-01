@@ -11,11 +11,16 @@
   let writes = Promise.resolve(); // visit metadata and forms share one-use values; send them in order
   S.waitForWrites = () => writes;
   const setReturn = target => { returnTo = S.returnTo = target; $('setup-skip').textContent = target ? 'Cancel' : 'Skip'; };
+  const setupUrl = next => {
+    const query = new URLSearchParams({ step: next });
+    if (returnTo) query.set('return', returnTo);
+    return '/setup?' + query;
+  };
 
   S.notice = message => {
     const node = $('setup-notice'); node.hidden = !message; node.textContent = message || '';
     if (S.conflict) {
-      const reload = document.createElement('a'); reload.href = '/setup?step=' + step;
+      const reload = document.createElement('a'); reload.href = setupUrl(step);
       reload.textContent = ' Reload saved choices'; node.append(reload);
     }
   };
@@ -64,12 +69,12 @@
   };
   S.go = async (next, { focus = true, remember = true, push = true } = {}) => {
     if (!STEPS.includes(next)) return;
+    S.privacy?.close();
     S.location?.leave(); S.monitors?.leave();
     step = S.step = next;
     document.querySelectorAll('.setup-step').forEach(node => { node.hidden = node.id !== 'step-' + next; });
     document.body.dataset.step = next;
-    const query = new URLSearchParams({ step: next }); if (returnTo) query.set('return', returnTo);
-    history[push ? 'pushState' : 'replaceState'](null, '', '/setup?' + query);
+    history[push ? 'pushState' : 'replaceState'](null, '', setupUrl(next));
     S.progress();
     S.location?.enter(next); S.profiles?.enter(next); S.monitors?.enter(next);
     if (focus) { window.scrollTo({ top: 0, behavior: 'instant' }); $('step-' + next).querySelector('h1').focus({ preventScroll: true }); }

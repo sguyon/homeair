@@ -4,9 +4,10 @@ import math
 import profile_rules
 import indoor_rules
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import road_timing
+from roads import CALM_REACH_M, REACH_M
 import sources
 import summary as summary_rules
 from config import bearing_in
@@ -16,6 +17,7 @@ from config import bearing_in
 # the ones the read's outdoor_source and the summary's PM2.5 sentences use
 SUMMARY_SOURCE_FACTS = ("kind", "name", "distance_km", "area_count", "fallback")
 EXPIRY_RESOLUTION = timedelta(milliseconds=1)  # browser Date precision, after the inclusive reading cutoff
+FORECAST_HOURS = 12  # h: how far the dashboard's Coming up and road map look ahead
 # ── Air summary (the new page) ──────────────────────────────────────────
 # Rules decide every verdict and every sentence.
 
@@ -31,12 +33,12 @@ def get_wind_cardinal(degrees):
     return dirs[round(degrees / 22.5) % 16]
 
 
-def hourly_forecast(weather, air):
+def hourly_forecast(weather, air, *, now=None):
     """The next 12 hours (13 entries from the current local hour), for Coming up and the model's LATER facts:
     rain, temperature, dew point, UV, the model's outdoor PM2.5, and whether the wind carries the road's exhaust here."""
     hourly = weather.get("hourly") or {}
     times = hourly.get("time") or []
-    now_key = sources.local_now().strftime("%Y-%m-%dT%H:00")
+    now_key = (now or sources.local_now()).strftime("%Y-%m-%dT%H:00")
     start = next((k for k, t in enumerate(times) if t >= now_key), len(times))
     def col(name, k):
         vals = hourly.get(name) or []
@@ -54,7 +56,7 @@ def hourly_forecast(weather, air):
         # whether that hour's wind carries the road's exhaust here (None without a wind direction; False without a road)
         "bqe_toward": None if col("wind_direction_10m", k) is None else
         road_traffic(int(times[k][11:13]), col("wind_direction_10m", k))["toward"],
-    } for k in range(start, min(start + 13, len(times)))]
+    } for k in range(start, min(start + FORECAST_HOURS + 1, len(times)))]
 
 
 def home_name():
@@ -125,27 +127,33 @@ def _wind_hours(at, weather):
 
 
 def roads_now(at, weather, roads=None):
-    """For each road with `on`, in selection order: {"road": RoadEntry, "reaching", "strength", "why", "until",
+    """For each road with `on`, in selection order: {"road": RoadEntry, "index", "reaching", "strength", "why", "until",
     "until_why", "wind_after", "toward_home", "far_toward", "busy_source", "light_wind"} at the
     local time `at`, from Open-Meteo's answer (current wind, hourly wind, daily sunrise). The one flag behind the traffic
     action, the run action, /api/context and the live sky. `until` only for a road reaching now. `roads`: the config's
     roads (Config.roads); home_roads() by default."""
-    roads = [r for r in (home_roads() if roads is None else roads) if r.on]
+    roads = home_roads() if roads is None else roads
     current = weather.get("current") or {}
     hourly, sunrises = _wind_hours(at, weather)
+    return _road_rows(at, current.get("wind_direction_10m"), current.get("wind_speed_10m"), hourly, sunrises, roads)
+
+
+def _road_rows(at, wind_dir, wind_kmh, hourly, sunrises, roads):
+    sunrise = road_timing.sunrise_for(at, sunrises.values())
     out = []
-    for road in roads:
-        row = road_timing.road_now(road, at, current.get("wind_direction_10m"), current.get("wind_speed_10m"),
-                                   road_timing.sunrise_for(at, sunrises.values()))
+    for index, road in enumerate(roads):
+        if not road.on:
+            continue
+        row = road_timing.road_now(road, at, wind_dir, wind_kmh, sunrise)
         until = road_timing.road_until(road, at, hourly, sunrises) if row["reaching"] else None
         end, wind_after = road_timing.end_reason(road, until, hourly, row["why"] == "calm")
         if row["reaching"] and until is None and road_timing.forecast_covers(at, hourly):
             end = "steady"   # no change within road_timing.UNTIL_HOURS of known wind
-        out.append({"road": road, **row, "until": until, "until_why": end, "wind_after": wind_after,
-                    "toward_home": road_timing.toward_home(road, current.get("wind_direction_10m")),
-                    "far_toward": road_timing.far_toward(road, current.get("wind_direction_10m")),
+        out.append({"road": road, "index": index, **row, "until": until, "until_why": end, "wind_after": wind_after,
+                    "toward_home": road_timing.toward_home(road, wind_dir),
+                    "far_toward": road_timing.far_toward(road, wind_dir),
                     "busy_source": road_timing.busy_windows(road, at.weekday() < 5)[1],
-                    "light_wind": current.get("wind_speed_10m") is not None and current["wind_speed_10m"] < road_timing.CALM_KMH})
+                    "light_wind": wind_kmh is not None and wind_kmh < road_timing.CALM_KMH})
     return out
 
 
@@ -155,6 +163,42 @@ STRENGTH_ORDER = {"peak": 0, "high": 1, "low": 2}   # the live sky reads the roa
 def sky_order(rows):
     """roads_now's rows for the live sky: roads reaching now first, then peak, high, low; selection order within a tie."""
     return sorted(rows, key=lambda row: (not row["reaching"], STRENGTH_ORDER[row["strength"]]))
+
+
+def road_context_rows(rows):
+    """The public road projection used by live context and each map forecast frame."""
+    # Sky order can change with the wind. The index still identifies the road in APP.roads and /api/road/route.
+    return [{"index": r["index"], "name": r["road"].name, "short": r["road"].name.removeprefix("the "), "side": r["road"].side,
+             "reaching": r["reaching"], "strength": r["strength"], "why": r["why"],
+             "until": r["until"].isoformat() if r["until"] else None, "until_why": r["until_why"],
+             "wind_after": r["wind_after"], "toward_home": r["toward_home"], "far_toward": r["far_toward"],
+             "busy_source": r["busy_source"], "light_wind": r["light_wind"], "band": r["road"].band,
+             "horizon_h": road_timing.UNTIL_HOURS,
+             "reach_m": CALM_REACH_M if r["why"] == "calm" else REACH_M} for r in sky_order(rows)]
+
+
+def map_road_forecast(now, weather, roads):
+    """Upcoming hourly map frames from the weather already fetched for this context."""
+    if not any(road.on for road in roads):
+        return []
+    hourly, sunrises = _wind_hours(now, weather)
+    start = now.astimezone(timezone.utc)
+    end = start + timedelta(hours=FORECAST_HOURS)
+    future = {}
+    for hour in hourly:
+        instant = hour["time"].astimezone(timezone.utc)
+        if start < instant <= end:
+            future[instant] = hour
+
+    frames = []
+    for instant in sorted(future)[:FORECAST_HOURS]:
+        hour = future[instant]
+        direction, speed = hour["wind_dir"], hour["wind_kmh"]
+        known = direction is not None and speed is not None
+        rows = _road_rows(hour["time"], direction if known else None, speed if known else None, hourly, sunrises, roads)
+        frames.append({"time": hour["time"].isoformat(), "wind_direction": direction, "wind_speed": speed,
+                       "roads": road_context_rows(rows)})
+    return frames
 
 
 def reaching_until(at, weather, rows):

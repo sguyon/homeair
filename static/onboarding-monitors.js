@@ -68,7 +68,7 @@
     // Keep the input/help nodes mounted: a background update never destroys a draft or focus.
     const editing = $('setup-api-token').value || $('setup-token-entry').contains(document.activeElement);
     $('setup-token-entry').hidden = configured ? !editing : !state.capabilities.token;
-    $('setup-cloud-title').textContent = configured ? 'AirGradient access' : 'Add AirGradient history';
+    $('setup-cloud-title').textContent = configured ? 'AirGradient access' : rows.length ? 'Add AirGradient history' : 'Connect AirGradient';
     $('setup-cloud-description').hidden = configured;
     $('setup-token-time').hidden = configured;
     $('setup-token-later').hidden = configured;

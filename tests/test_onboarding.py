@@ -69,6 +69,41 @@ def bootstrap(c):
     )
 
 
+def test_setup_illustration_uses_supported_modes_without_exposing_road_arcs(home):
+    c, path = home
+    rows = [
+        ('Nearest road', 'found = "auto"\nselection = "near_main_road"\ntoward = [10, 20]', {"mode": "day", "reach_m": 500}),
+        ('Distant highway', 'found = "auto"\nselection = "calm_highway"\ntoward_calm = [10, 20]', {"mode": "calm", "reach_m": 2000}),
+        ('Configured road', 'toward = [10, 20]', {"mode": "day", "reach_m": 500}),
+        ('Configured calm road', 'toward_calm = [10, 20]', {"mode": "calm", "reach_m": 2000}),
+        ('Unknown reach', 'found = "auto"\nselection = "near_highway"', None),
+        ('Not followed', 'selection = "calm_highway"\ntoward_calm = [10, 20]\non = false', None),
+        ('Outside main-road range', 'selection = "outside_main_range"\ntoward = [10, 20]\non = false', None),
+        ('Main road switched on', 'selection = "outside_main_range"\ntoward = [10, 20]\non = true', {"mode": "day", "reach_m": 500}),
+    ]
+    path.write_text(SEED + ''.join(f'\n[[roads]]\nname = "{name}"\n{text}\n' for name, text, _ in rows))
+    server.use_config(config.load_config(os.environ))
+    roads = bootstrap(c)["roads"]
+    assert [(road["name"], road["illustration"]) for road in roads] == [(name, want) for name, _, want in rows]
+    assert all("toward" not in road and "toward_calm" not in road for road in roads)
+
+
+@pytest.mark.parametrize(("headers", "hosted", "editable"), [
+    ({}, False, True),
+    ({"X-Forwarded-For": "127.0.0.1"}, False, False),
+    ({}, True, False),
+])
+def test_empty_dashboard_offers_setup_only_when_its_request_can_edit(home, monkeypatch, headers, hosted, editable):
+    c, _ = home
+    if hosted:
+        monkeypatch.setenv("RAILWAY_ENVIRONMENT", "test")
+    response = c.get("/", base_url=BASE, headers=headers)
+    assert response.status_code == 200
+    app_view = json.loads(re.search(r"window\.APP = (.*?);</script>", response.get_data(as_text=True))[1])
+    assert app_view["state"] == "empty"
+    assert app_view["setup_edit"] is editable
+
+
 def save(c, state, **kw):
     data = {
         "revision": state["revision"],

@@ -618,7 +618,6 @@
   // `roads`: /api/context's rows (reaching first), `wind`: {from, kmh} or null, `tz`: the home's timezone.
   const point = deg => POINTS[Math.round(((deg % 360) + 360) % 360 / 45) % 8][0];   // the nearest of the eight points
   const goesTo = from => point(from + 180);   // where the exhaust goes: away from where the wind comes from
-  const SUNRISE_ROUND_MIN = 15;   // minutes: a sunrise "until" is rounded, as the actions write it ("until about 6:45 AM")
   function clockAt(iso, tz, round = 0) {   // "11 AM", "6:45 AM", "noon", "midnight"
     let t = new Date(iso);
     if (round) t = new Date(Math.round(t / (round * 60e3)) * round * 60e3);
@@ -626,15 +625,14 @@
     if (!m && (h === 12 || h === 0)) return h ? 'noon' : 'midnight';
     return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${h < 12 ? 'AM' : 'PM'}`;
   }
-  const possessive = name => cap(name) + (name.endsWith('s') ? '’' : '’s');
-  function roadsHeadline(roads, wind, tz) {
-    if (!roads.length || !wind) return '';
-    const r = roads.find(x => x.reaching);
-    if (!r) return 'Road exhaust is unlikely to reach you now.';
-    const until = !r.until ? (r.until_why === 'steady' ? `for the next ${r.horizon_h} hours or more` : 'now') : r.why === 'calm' ? `until sunrise, about ${clockAt(r.until, tz, SUNRISE_ROUND_MIN)}` : `until ${clockAt(r.until, tz)}`;
-    return `${possessive(r.name)} exhaust is likely to reach you ${until}.`;
+  function roadsHeadline(roads, wind) {
+    if (!roads.length) return '';
+    if (!wind) return 'Wind data unavailable.';
+    const sources = roads.filter(road => road.reaching).map(road => road.name);
+    if (!sources.length) return 'Shown roads: exhaust unlikely here.';
+    return sources.length === 1 ? 'Possible exhaust from ' + sources[0] + '.' : 'Possible exhaust from nearby roads.';
   }
-  function roadLine(r, wind, tz) {
+  function roadLine(r, wind, tz, when = 'now') {
     if (!wind) return '';
     const goes = goesTo(wind.from);
     if (r.reaching && r.why === 'calm') return `its exhaust stays low in the calm air before sunrise and drifts ${goes}, toward your home.`;
@@ -644,7 +642,7 @@
       return `its exhaust blows ${goes}, toward your home.${then}`;
     }
     if (r.light_wind) return 'the wind is light, so its exhaust stays near the road.';
-    if (r.toward_home) return `its exhaust blows ${goes}, toward your home, but ${r.busy_source === 'slow' ? 'there is no traffic jam on it now' : 'it’s outside its busy hours now'}.`;
+    if (r.toward_home) return `its exhaust blows ${goes}, toward your home, but ${r.busy_source === 'slow' ? 'there is no traffic jam on it' : 'it’s outside its busy hours'} ${when}.`;
     if (r.far_toward) return `its exhaust blows ${goes}. It is ${r.band || 'more than 500 m'} away, so its exhaust thins out before it reaches you.`;
     return `its exhaust blows ${goes}, away from you.`;
   }

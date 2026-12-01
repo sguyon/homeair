@@ -34,6 +34,29 @@ test('app.js calls only functions that exist', () => {
   assert.deepEqual([...missing], []);
 });
 
+test('setup reloads the current step after a save conflict without dropping the edit destination', async () => {
+  const src = readFileSync(new URL('static/onboarding.js', root), 'utf8');
+  for (const [destination, expected] of [
+    ['home', '/setup?step=location&return=home'],
+    ['profiles', '/setup?step=location&return=profiles'],
+    ['monitors', '/setup?step=location&return=monitors'],
+    ['https://example.com', '/setup?step=location'],
+    ['', '/setup?step=location'],
+  ]) {
+    let reload;
+    const window = {}, notice = { append: node => { reload = node.href; } };
+    runInNewContext(src, {
+      window, URLSearchParams, APP: { revision: 'before', nonce: 'form' },
+      location: { search: '?' + new URLSearchParams({ step: 'location', return: destination }) },
+      $: id => id === 'setup-notice' ? notice : null,
+      document: { addEventListener() {}, createElement: () => ({}) },
+      fetch: async () => ({ ok: false, status: 409, json: async () => ({ error: 'Settings changed.' }) }),
+    });
+    await assert.rejects(window.HomeAirSetup.post('location', {}), { status: 409 });
+    assert.equal(reload, expected);
+  }
+});
+
 test('the page uses the new summary card, not the old headline and need cards', async () => {
   const { readFile } = await import('node:fs/promises');
   const html = await readFile(new URL('index.html', root), 'utf8');
@@ -49,7 +72,7 @@ test('the page uses the new summary card, not the old headline and need cards', 
   assert.ok(scripts.indexOf('/static/sky-glass.js') < scripts.indexOf('/static/sky-wet.js'));
   assert.ok(scripts.indexOf('/static/sky-wet.js') < scripts.indexOf('/static/sky.js'));
   const skyHeadings = [...html.matchAll(/<(h2|span)\b[^>]*\bdata-sky-heading(?=\s|>)[^>]*>([^<]+)<\/\1>/g)].map(m => m[2]);
-  assert.deepEqual(skyHeadings, ['Home monitors', 'Local conditions', 'History', 'Neighborhood']);
+  assert.deepEqual(skyHeadings, ['Home monitors', 'Local conditions', 'Neighborhood', 'History']);
   const sky = readFileSync(new URL('static/sky.js', root), 'utf8');
   assert.doesNotMatch(sky, /CONCEPT|outsideIn|fxArm|\/static\/concepts\/|import\(/);
   assert.doesNotMatch(html, /id="(?:fx-in(?:-play)?|sky-in(?:-back)?)"/);
@@ -1449,6 +1472,22 @@ test('the road label says what kind of road it is', async () => {
   assert.equal(inputs[0].getAttribute('aria-disabled'), 'true');
 });
 
+test('Around you attaches the reaching badge to the matching route among same-named roads', () => {
+  const box = { innerHTML: '', contains: () => false, querySelectorAll: () => [] };
+  const nodes = { 'around-roads': box, 'around-you': {}, 'around-note': {} };
+  const roads = [{ name: 'B 1', key: 'west', on: true }, { name: 'Off road', key: 'off', on: false },
+    { name: 'B 1', key: 'south', on: true }];
+  const current = [{ index: 2, name: 'B 1', reaching: true }, { index: 0, name: 'B 1', reaching: false }];
+  const source = readFileSync(new URL('static/app.js', root), 'utf8');
+  runInNewContext(source.slice(source.indexOf('const ROAD_SWITCH_NOTE'), source.indexOf('\napplyConfig();')) + '\nrenderAround();', {
+    APP: { roads }, PUB: false, location: { hostname: 'localhost' }, document: { activeElement: null },
+    $: id => nodes[id], state: { ctx: { roads: current } }, ...home, esc: String,
+  });
+  const badges = [...box.innerHTML.matchAll(/<label\b[^>]*>(.*?)<\/label>/g)]
+    .map(([, row]) => row.includes('around-reaching'));
+  assert.deepEqual(badges, [false, false, true]);
+});
+
 test('the top of the comfortable humidity band comes from the config', () => {
   const app = readFileSync(new URL('static/app.js', root), 'utf8');
   assert.match(app, /RH_GOOD = APP\.limits\.rh_good/);
@@ -1812,15 +1851,17 @@ test("at home, the You row reads the outdoor card's PM2.5 (the row, the lead and
   assert.match(app, /const you = nbYou\(split\.you \|\| undefined, state\.outdoor, pick\(state\.outdoor, 'pm02_corrected', 'pm02'\)\)/);
 });
 
-test('neighborhood: the header says only Neighborhood, the findings sit in the card, the count is in Show more', () => {
+test('neighborhood: the map and road details stay visible, nearby readings have their own closed disclosure', () => {
   const app = readFileSync(new URL('static/app.js', root), 'utf8');
   const html = readFileSync(new URL('index.html', root), 'utf8');
   assert.match(html, /<h2\b[^>]*>Neighborhood<\/h2>/);
   assert.doesNotMatch(html + app, /nb-sub|nb-foot|nb-why/);
-  // mock 114's order: the headline, the map and its key (the wind first), one line per road, the neighbors' line, the table
+  // The headline, map and key (wind first), road details, then the readings disclosure with the comparison and table.
   const at = k => html.indexOf(k);
   assert.ok(at('id="nb-headline"') < at('id="nb-map"') && at('id="nb-map"') < at('id="nb-key-wind"') && at('id="nb-key-wind"') < at('lg-you')
-    && at('lg-you') < at('id="nb-roads"') && at('id="nb-roads"') < at('id="nb-find"') && at('id="nb-find"') < at('class="nbt"'));
+    && at('lg-you') < at('id="nb-roads"') && at('id="nb-roads"') < at('id="nb-readings"'));
+  const readings = html.match(/<details class="nb-readings" id="nb-readings" hidden>([\s\S]*?)<\/details>/)?.[1];
+  assert.match(readings, /<summary>[\s\S]*id="nb-readings-count"[\s\S]*id="nb-find"[\s\S]*class="nbt"[\s\S]*id="nb-more"[\s\S]*id="nb-credit"/);
   assert.doesNotMatch(html, /nb-wind|roads-map-legend|data-app="road-why"/);
   assert.match(html, /PM2\.5<span class="nb-unit">µg\/m³<\/span>/);   // the unit moved from the header to the column
   // nearby off: the one-line note sits outside the hidden card
@@ -1837,32 +1878,84 @@ test('nbMoreText: the collapsed button says how many more and how many monitors 
 
 // ── The map's first view: the nearest neighbors in view, centered on the block (map.js create) ──
 // map.js runs in a sandbox with a fake MapLibre that records the camera it's asked for.
-function mapWith(others, width, roads = [], view = null) {
+async function mapWith(others, width, roads = [], view = null, geometry = null) {
   const vm = require('node:vm');
   const rec = { jumps: [], asks: [], routes: [] };
+  const events = new EventTarget(), observers = [];
+  const noop = () => {};
+  const el = () => {
+    const target = new EventTarget();
+    return Object.assign(target, { dataset: {}, children: [], classList: { add: noop, toggle: noop },
+      style: { setProperty: noop }, offsetWidth: 100, offsetHeight: 30, querySelectorAll: () => [],
+      setAttribute: noop, getAttribute: noop, contains: () => false, focus: noop,
+      append(...nodes) { this.children.push(...nodes); for (const node of nodes) if (node && typeof node === 'object') node.parent = this; },
+      replaceChildren() { this.children = []; },
+      remove() { this.parent.children = this.parent.children.filter(node => node !== this); },
+      click() { if (!this.disabled) this.dispatchEvent(new Event('click')); },
+      getContext: () => new Proxy({}, { get: () => noop }), toDataURL: () => '' });
+  };
+  const box = Object.assign(el(), { clientWidth: width, clientHeight: 200, innerHTML: '' });
   class LngLatBounds {
     constructor(a, b) { this.w = a[0]; this.s = a[1]; this.e = b[0]; this.n = b[1]; }
     extend([x, y]) { this.w = Math.min(this.w, x); this.e = Math.max(this.e, x); this.s = Math.min(this.s, y); this.n = Math.max(this.n, y); return this; }
   }
   class Map {
-    constructor(o) { rec.opts = o; this.scrollZoom = { disable() {} }; }
-    addControl() {} on() {} once() {}
+    constructor(o) { rec.opts = o; rec.map = this; this.scrollZoom = { disable() {} }; }
+    layers = new globalThis.Map();
+    sources = new globalThis.Map();
+    events = new globalThis.Map();
+    addControl() {} once() {} resize() {} stop() {} easeTo() {} moveLayer() {} setPaintProperty() {} setLayoutProperty() {}
+    on(name, callback) { if (typeof callback === 'function') this.events.set(name, callback); }
+    fire(name, event) { this.events.get(name)?.(event); }
+    addLayer(layer) { this.layers.set(layer.id, layer); }
+    getLayer(id) { return this.layers.get(id); }
+    setFilter(id, filter) { this.getLayer(id).filter = filter; }
+    getFilter(id) { return this.getLayer(id).filter; }
+    getStyle() { return { layers: [] }; }
+    getContainer() { return box; }
+    addSource(id, source) { this.sources.set(id, { ...source, setData(data) { this.data = data; }, updateImage: noop }); }
+    getSource(id) { return this.sources.get(id); }
+    project([lon, lat]) { return { x: Math.round(width / 2 + (lon - 100.48) * 10000), y: Math.round(100 - (lat - 13.75) * 10000) }; }
+    queryRenderedFeatures() { return rec.hit ? [rec.hit] : []; }
     // a stand-in for MapLibre's fit: one zoom level out for each doubling of the box past 0.02°
     cameraForBounds(b, o) { rec.asks.push({ b, o }); return { zoom: Math.min(o.maxZoom, 12.7 - Math.log2(Math.max(b.e - b.w, b.n - b.s) / 0.02)) }; }
     jumpTo(c) { rec.jumps.push(c); }
   }
-  const el = () => ({ set onload(f) { this._ok = f; }, get onload() { return this._ok; } });
-  const box = { clientWidth: width, querySelectorAll: () => [], innerHTML: '' };
-  const document = { documentElement: { dataset: {} }, body: { dataset: {} }, createElement: el, addEventListener() {},
+  const nodes = new globalThis.Map([['nb-map', box]]);
+  const node = id => {
+    if (!nodes.has(id) && geometry) nodes.set(id, el());
+    return nodes.get(id) || null;
+  };
+  const document = { documentElement: el(), body: el(), createElement: el, createElementNS: el, createTextNode: x => x,
+    addEventListener: events.addEventListener.bind(events), dispatchEvent: events.dispatchEvent.bind(events),
     head: { appendChild: x => x.onload && x.onload() }, querySelectorAll: () => [] };
+  const APP = { place: { lat: 13.75, lon: 100.48 }, road: null, roads, capabilities: { edit: true },
+    _private_point: view?.point, distance_rings_m: [200, 500, 1000] };
   const ctx = { window: {}, document, maplibregl: { Map, LngLatBounds, NavigationControl: class {}, AttributionControl: class {} },
-    $: id => (id === 'nb-map' ? box : null), APP: { place: { lat: 13.75, lon: 100.48 }, road: null, roads },
-    fetch: async url => { rec.routes.push(url); return { ok: true, json: async () => [] }; },
-    apiUrl: x => x, selfWords: home.selfWords, bearingIn: home.bearingIn, nbPm: home.nbPm, Promise };
+    $: node, APP, Event, PM_FINE: 15, getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    matchMedia: () => ({ matches: true, addEventListener: noop }),
+    MutationObserver: class { constructor(callback) { observers.push(callback); } observe() {} },
+    HomeAirSetup: { state: APP, step: 'location' },
+    fetch: async url => { rec.routes.push(url); return { ok: true, json: async () => geometry?.[Number(url.split('=').at(-1))] || [] }; },
+    apiUrl: x => x, selfWords: home.selfWords, bearingIn: home.bearingIn, nbPm: home.nbPm, plumeKind: home.plumeKind, Promise };
+  if (geometry) {
+    // Real route/illustration math, with the WebGL renderer and browser event loop at the boundary.
+    ctx.window.HomeAirMapReveal = { ...require('../static/map-reveal.js'), create: (_map, options) => { rec.scene = options; } };
+    Object.assign(ctx, { setTimeout: () => 0, clearTimeout: noop });
+  }
   vm.createContext(ctx);
   vm.runInContext(readFileSync(new URL('static/map.js', root), 'utf8') + ';this.NBMAP = NBMAP;', ctx);
   const you = { locationId: 1, longitude: 100.48, latitude: 13.75, pm02: 9 };
-  ctx.NBMAP.update(you, others, null, [], view);
+  if (view?.located === false) view = { ...view, zoom: ctx.NBMAP.worldZoom() };
+  if (geometry) {
+    vm.runInContext(readFileSync(new URL('static/onboarding-location.js', root), 'utf8'), ctx);
+    ctx.HomeAirSetup.location.init();
+    ctx.HomeAirSetup.location.enter('location');
+    await new Promise(r => setTimeout(r, 0));
+    rec.map.fire('style.load');
+    observers.forEach(update => update());
+    Object.assign(rec, { ctx, node });
+  } else ctx.NBMAP.update(you, others, null, [], view);
   return new Promise(r => setTimeout(() => r(rec), 0));
 }
 test('the setup map loads geometry for every listed road without turning their switches on', async () => {
@@ -1870,6 +1963,59 @@ test('the setup map loads geometry for every listed road without turning their s
   const rec = await mapWith([], 1200, roads, { center: [100.48, 13.75], zoom: 12.7 });
   assert.deepEqual(rec.routes, ['/api/road/route?i=0', '/api/road/route?i=1']);
   assert.equal(roads[1].on, false);
+});
+async function duplicateRoadMap() {
+  const roads = [{ key: 'b-1-west', name: 'B 1', on: true, band: 'within 1 km', reason: 'West', illustration: { mode: 'calm', reach_m: 2000 } },
+    { key: 'b-1-east', name: 'B 1', on: true, band: 'within 500 m', reason: 'East', illustration: { mode: 'day', reach_m: 500 } }];
+  return mapWith([], 390, roads, { point: [100.48, 13.75] },
+    [[[100.474, 13.749], [100.474, 13.751]], [[100.482, 13.749], [100.482, 13.751]]]);
+}
+test('setup lists only the actual illustration source above the other same-named road', async () => {
+  const { node } = await duplicateRoadMap();
+  const row = list => node(list).children.map(item => item.children[0]);
+  assert.deepEqual(row('location-roads').map(button => button.children[1].textContent), ['within 500 m · East']);
+  assert.deepEqual(row('location-other-list').map(button => button.children[1].textContent), ['within 1 km · West']);
+});
+test('setup road buttons anchor their callout to the selected same-named geometry', async () => {
+  const { node, map } = await duplicateRoadMap();
+  const buttons = ['location-roads', 'location-other-list'].flatMap(id => node(id).children.map(item => item.children[0]));
+  buttons.find(button => button.children[1].textContent.endsWith('West')).click();
+  assert.equal(node('nb-map').children[0]?.style.transform, 'translate(135px, 100px)');
+  assert.deepEqual(Array.from(map.getFilter('setup-road-selection')).flat(), ['==', 'get', 'index', 0]);
+  buttons.find(button => button.children[1].textContent.endsWith('East')).click();
+  assert.deepEqual(node('nb-map').children.map(child => child.style.transform), ['translate(215px, 100px)']);
+  assert.deepEqual(Array.from(map.getFilter('setup-road-selection')).flat(), ['==', 'get', 'index', 1]);
+});
+test('setup map hits pick the matching same-named line or point label', async () => {
+  const rec = await duplicateRoadMap();
+  rec.hit = rec.map.getSource('setup-road-draw').data.features[1];
+  rec.map.fire('click', { point: { x: 215, y: 100 } });
+  assert.equal(rec.node('nb-map').children[0]?.style.transform, 'translate(215px, 100px)');
+  rec.hit = rec.map.getSource('setup-road-labels').data.features[0];
+  rec.map.fire('click', { point: { x: 135, y: 120 } });
+  assert.deepEqual(rec.node('nb-map').children.map(child => child.style.transform), ['translate(135px, 100px)']);
+});
+test('setup frames and calls out the illustration source rather than the first name match', async () => {
+  const rec = await duplicateRoadMap();
+  rec.ctx.document.body.dataset.revealing = 'true';
+  rec.ctx.NBMAP.detail(1);
+  assert.equal(rec.node('nb-map').children[0]?.style.transform, 'translate(215px, 100px)');
+  const [, [, labelProperty], hiddenValue] = rec.map.getFilter('bqe-label');
+  const shown = rec.map.getSource('setup-road-labels').data.features
+    .filter(feature => feature.properties[labelProperty] !== hiddenValue);
+  assert.deepEqual(Array.from(shown, f => f.geometry.coordinates[0]), [100.474]);
+  assert.equal(rec.scene.inspectionZoom(), 14.15);
+});
+test('setup attaches illustrative plume roles to the matching same-named geometry', async () => {
+  const { scene } = await duplicateRoadMap();
+  const { wind, sources } = scene.air();
+  assert.equal(wind, 90);
+  assert.deepEqual(Array.from(sources, ({ lines, kind }) => [lines[0][0][0], kind]), [[100.474, null], [100.482, 'reach']]);
+});
+test('setup fits a worldwide overview on a phone until a location is chosen', async () => {
+  const rec = await mapWith([], 390, [], { located: false, center: [0, 0] });
+  assert.ok(512 * 2 ** rec.opts.zoom <= 390, 'the world must fit the container, not merely use a zoom called world');
+  assert.deepEqual(Array.from(rec.opts.center), [0, 0]);
 });
 const east = km => ({ locationId: 100 + km, longitude: 100.48 + km / 108, latitude: 13.75, pm02: 5 });   // ~108 km per degree here
 
@@ -2383,18 +2529,18 @@ test('the map\'s road words: headline, one line per road, the key (mock 114)', (
   const bqe = { name: 'the BQE', short: 'BQE', reaching: true, why: 'slow', until: '2026-04-21T11:00:00-04:00', until_why: 'wind',
     wind_after: 290, toward_home: true, light_wind: false, band: 'within 500 m' };
   const se = { from: 135, kmh: 9.4 };
-  assert.equal(h.roadsHeadline([bqe], se, tz), 'The BQE’s exhaust is likely to reach you until 11 AM.');
+  assert.equal(h.roadsHeadline([bqe], se, tz), 'Possible exhaust from the BQE.');
   assert.equal(h.roadLine(bqe, se, tz), 'its exhaust blows north-west, toward your home. At 11 AM the wind turns and carries it east, away from you.');
-  assert.equal(h.roadsHeadline([{ ...bqe, reaching: false }], se, tz), 'Road exhaust is unlikely to reach you now.');
-  assert.equal(h.roadsHeadline([bqe], null, tz), '');   // no wind: no claim either way
+  assert.equal(h.roadsHeadline([{ ...bqe, reaching: false }], se, tz), 'Shown roads: exhaust unlikely here.');
+  assert.equal(h.roadsHeadline([bqe], null, tz), 'Wind data unavailable.');
   assert.equal(h.roadsHeadline([{ ...bqe, why: 'calm', until: '2026-04-21T06:38:00-04:00', until_why: 'sunrise' }], { from: 180, kmh: 4 }, tz),
-    'The BQE’s exhaust is likely to reach you until sunrise, about 6:45 AM.');
+    'Possible exhaust from the BQE.');
   assert.equal(h.roadLine({ ...bqe, until: '2026-04-21T20:00:00-04:00', until_why: 'busy_end' }, se, tz), 'its exhaust blows north-west, toward your home. After 8 PM the road is no longer busy.');
   assert.equal(h.roadLine({ ...bqe, reaching: false, busy_source: 'slow' }, se, tz), 'its exhaust blows north-west, toward your home, but there is no traffic jam on it now.');
   assert.equal(h.roadLine({ ...bqe, reaching: false, busy_source: 'busy' }, se, tz), 'its exhaust blows north-west, toward your home, but it’s outside its busy hours now.');
   assert.equal(h.roadLine({ ...bqe, reaching: false, toward_home: false, far_toward: true, band: '500 m to 1 km' }, se, tz),
     'its exhaust blows north-west. It is 500 m to 1 km away, so its exhaust thins out before it reaches you.');
-  assert.equal(h.roadsHeadline([{ ...bqe, until: null, until_why: 'steady', horizon_h: 12 }], se, tz), 'The BQE’s exhaust is likely to reach you for the next 12 hours or more.');
+  assert.equal(h.roadsHeadline([{ ...bqe, until: null, until_why: 'steady', horizon_h: 12 }], se, tz), 'Possible exhaust from the BQE.');
   // a plume only where the words say the exhaust reaches, or goes away from home
   assert.equal(h.plumeKind(bqe), 'reach');
   assert.equal(h.plumeKind({ ...bqe, reaching: false, toward_home: false }), 'away');
