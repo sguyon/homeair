@@ -1073,7 +1073,7 @@ test('loadRead explicitly distinguishes fresh, unchanged, cached, missing and fa
   const summary = { items: [{ id: 'pm', action: { text: 'Windows shut' } }] };
   for (const mode of ['fresh', 'unchanged', 'cached', 'missing', 'failed']) {
     const state = { read: { summary }, readAt: mode === 'cached' ? Date.now() : 0, readKey: 'key' };
-    const env = { state, READ_MAX_AGE: 300000, readPayload: () => ({}), readKey: () => 'key',
+    const env = { state, summaryExpired: () => false, armSummaryExpiry: () => {}, READ_MAX_AGE: 300000, readPayload: () => ({}), readKey: () => 'key',
       setBusy() {}, setPhase() {}, busyCount: 0, getJSON: async () => { if (mode === 'failed') throw Error('failed'); return mode === 'missing' ? {} : { summary }; },
       store: { set() {}, get: () => ({ read: { summary } }) }, revealNext: false, readSig: () => 'same', shownSig: mode === 'unchanged' ? 'same' : '',
       summaryPopOpen: () => false, SummaryCard: { renderSummary() {} }, $: () => ({ innerHTML: '' }), appNow: () => new Date(), SUMMARY_OPTS: () => ({}),

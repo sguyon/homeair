@@ -62,7 +62,10 @@
       if (job.version === searchVersion && S.step === 'location' && document.activeElement === field) {
         closeOptions(); $('location-search-status').textContent = 'Suggestions are unavailable. You can try Find or refine the place.';
       }
-    } finally { requestPromise = null; if (pendingText) pumpSearch(); }
+    } finally {
+      // Space from completion: server arrival can be later than the browser's send timestamp.
+      lastRequest = performance.now(); requestPromise = null; if (pendingText) pumpSearch();
+    }
   }
   function typed() {
     if (reveal) finishReveal();

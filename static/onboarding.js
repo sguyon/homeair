@@ -51,7 +51,7 @@
     const query = new URLSearchParams({ step: next }); if (returnTo) query.set('return', returnTo);
     history.replaceState(null, '', '/setup?' + query);
     S.progress();
-    S.location?.enter(next); S.monitors?.enter(next);
+    S.location?.enter(next); S.profiles?.enter(next); S.monitors?.enter(next);
     if (focus) { window.scrollTo({ top: 0, behavior: 'instant' }); $('step-' + next).querySelector('h1').focus({ preventScroll: true }); }
     if (remember && state.capabilities.edit && !S.pendingSave) {
       try { await S.post('progress', { step: next, action: 'visit' }); } catch (_) { /* Settings are authoritative; navigation still works. */ }
@@ -63,7 +63,7 @@
     }
     location.assign('/');
   };
-  S.afterSave = next => returnTo === 'home' ? location.assign('/') : S.go(returnTo || next);
+  S.afterSave = next => navigation ? Promise.resolve() : returnTo === 'home' ? location.assign('/') : S.go(returnTo || next);
 
   async function skip() {
     if (navigation) return;

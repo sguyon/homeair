@@ -270,7 +270,7 @@
 
   // A profile the home picked that can't work with its monitors: its reason (the Home menu's tip), else null.
   function profileOff(id, hasIndoor) {
-    return id === 'toddler' && !hasIndoor ? NEEDS_INDOOR : null;
+    return ['toddler', 'asthma', 'over65'].includes(id) && !hasIndoor ? NEEDS_INDOOR : null;
   }
 
   // The greyed indoor card's status line and label: a home without an indoor monitor, or a public monitor's page.

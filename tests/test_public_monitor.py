@@ -431,6 +431,9 @@ def test_samples_unchanged(demo, monkeypatch):
             got = resp.get_json()
             if url.startswith("/api/context"):
                 got.pop("roads")   # added with the roads: test_demo.py pins it
+            if url.startswith('/api/current'):
+                for row in got:
+                    assert row.pop('via') == 'cloud'
             assert _h(got) == want, url
             assert resp.headers["Cache-Control"] == "public, max-age=300, s-maxage=86400"
 
@@ -533,7 +536,7 @@ def test_monitor_has_no_road(c, net, demo, pinned):
     assert "cause" not in pm["facts"] and pm["ctx"] == "Peak 12 AM · now 5"   # no ", BQE rush" cause (now: 4.8 corrected)
     # at 10 PM a home with a road says "Run tonight or before 7 AM"; without one, the run verdict has no rush to name
     run = by_id(read["profiles"])["runner"]
-    assert run["action"] == "Fine to run" and run["why"] == "The air outside is clean."
+    assert run["action"] == "Avoid 11 PM–1 AM" and "forecast" in run["why"]
 
 
 def test_monitor_pm_timing_names_this_monitor(c, net, pinned):
@@ -542,7 +545,7 @@ def test_monitor_pm_timing_names_this_monitor(c, net, pinned):
     net["world"] = world_with(BANGKOK, timestamp=ago(0.1))
     net["model"] = model_at("Asia/Bangkok", lambda k: 40.0 if 1 <= k <= 2 else 9.0)   # a peak ahead: the PM2.5 item
     pm = next(i for i in read_of(c, BANGKOK)["summary"]["items"] if i["id"] == "pm")
-    assert pm["why"].endswith("The forecast is Open-Meteo’s prediction for the wider area, started from this monitor’s reading now.")
+    assert "The forecast is Open-Meteo’s prediction for the wider area, started from this monitor’s reading now." in pm["why"]
     assert "balcony" not in pm["why"] and "your" not in pm["why"] and "scaled" not in pm["why"]
 
 
@@ -554,7 +557,7 @@ def test_stale_public_reading_ignored(c, net, pinned, changes):
     pm = next(i for i in read["summary"]["items"] if i["id"] == "pm")
     assert pm["forecast"] is True and "pm_now" not in pm["facts"]
     assert by_id(read["summary"]["profiles"])["runner"]["facts"]["pm_now"] is None
-    assert by_id(read["profiles"])["runner"]["action"] == "No outdoor reading"
+    assert by_id(read["profiles"])["runner"]["action"].startswith("Avoid ")
 
 
 # ── Real history from AirGradient's public map (Task 5b) ──

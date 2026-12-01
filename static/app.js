@@ -50,6 +50,7 @@ const READ_MAX_AGE = 10 * 60 * 1000;
 const CACHE_KEY = 'air-read-v3' + (APP.now ? ':' + APP.now.moment : '');   // the demo keeps one per moment
 
 const state = { range: '1h', indoor: null, outdoor: null, neighbors: [], read: null, readAt: 0, readKey: '' };
+let summaryExpiryTimer = null;
 let shownSkySummary = null, skyInitialOutcome = null, skyReadingsAvailable = false, skyLoadSkipped = false;
 // Inputs that consume the load pass while the renderer scripts are still downloading. Not scroll: iOS fires one at load.
 const SKY_EARLY_INPUTS = ['pointerdown', 'click', 'wheel', 'keydown', 'touchmove'];
@@ -108,6 +109,17 @@ function applyConfig() {
     'road-wind': el => { el.textContent = roadWindText(road); },
   });
   document.querySelectorAll('[data-app]').forEach(el => { const f = fill[el.dataset.app]; if (f) f(el); });
+  const profileList = document.querySelector('.view.profiles');
+  if (profileList && APP.profile_choices) {
+    profileList.replaceChildren();
+    const icons = { toddler: 'child', asthma: 'asthma', sinus: 'sinus', over65: 'heat', runner: 'runner' };
+    for (const spec of APP.profile_choices) {
+      const key = spec.id;
+      const chip = document.createElement('span'); chip.className = 'chip'; chip.dataset.profile = key; chip.dataset.tip = spec.description;
+      chip.innerHTML = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="/static/icons/profiles.svg#i-' + icons[key] + '"/></svg>';
+      chip.append(document.createTextNode(spec.label)); profileList.append(chip);
+    }
+  }
   if (!road) {   // the Off road card (a public monitor's): no link, no estimate to explain
     const link = document.querySelector('[data-app="traffic"]'); if (link) { link.removeAttribute('href'); link.removeAttribute('target'); const arr = link.querySelector('.k-arr'); if (arr) arr.remove(); }
     const q = document.querySelector('[data-road-q]'); if (q) q.hidden = true;
@@ -988,13 +1000,32 @@ function readPayload() {
     indoor_pm25: i.pm, indoor_co2: i.co2, indoor_humidity: i.rh, indoor_temp_c: i.t,
     outdoor_pm25: o.pm, outdoor_humidity: o.rh, outdoor_temp_c: o.t,
     indoor_location_id: state.indoor ? state.indoor.locationId : null,
-    outdoor_location_id: state.outdoor ? state.outdoor.locationId : null
+    outdoor_location_id: state.outdoor ? state.outdoor.locationId : null,
+    ...Object.fromEntries([['indoor', state.indoor], ['outdoor', state.outdoor]].flatMap(([kind, row]) =>
+      ['at', 'via', 'stale', 'offline'].map(key => [kind + '_' + key, row?.[key === 'at' ? 'timestamp' : key] ?? null])))
   };
 }
 
 function readKey(p) {
-  const r = (v, s) => has(v) ? Math.round(v / s) : 'x';
-  return [r(p.indoor_co2, 50), r(p.indoor_humidity, 3), r(p.outdoor_pm25, 1), homeHour()].join('|');
+  return JSON.stringify([p, APP.profiles, APP.limits, APP.stove, homeHour()]);
+}
+
+function summaryExpired(read) {
+  return !SummaryCard.summaryCurrent(read?.summary, APP, appNow());
+}
+
+function armSummaryExpiry(read) {
+  clearTimeout(summaryExpiryTimer);
+  if (!read.summary?.valid_until || read.summary.expired) return;
+  const expire = () => {
+    if (state.read !== read) return;
+    const aged = { ...read.summary, items: [], all_clear: false, expired: true,
+      profiles: (read.summary.profiles || []).map(person => ({ ...person, ok: null, state: 'No current reading', why: 'Refresh to check the current air.' })) };
+    shownSkySummary = null;
+    SummaryCard.renderSummary($('summary'), aged, appNow(), SUMMARY_OPTS()); syncSkyAir();
+  };
+  const remaining = Date.parse(read.summary.valid_until) - +appNow();
+  if (remaining <= 0) expire(); else summaryExpiryTimer = setTimeout(expire, remaining);
 }
 
 let revealNext = true;
@@ -1017,6 +1048,7 @@ function renderRead(r, stale, why) {
   syncSkyAir();
   showUpdated();   // the heading follows the summary (Today / Tonight)
   if (revealNext) { revealNext = false; reveal(); }
+  armSummaryExpiry(r);
   $('s-by').textContent = '';
   $('s-tag-t').textContent = 'Summary';
   if ($('s-ago')) { $('s-ago').dataset.at = Date.parse(r.generated_at) || +readingsNow(); agoTick(); }
@@ -1096,7 +1128,7 @@ let shownSig = null;
 async function loadRead(force) {
   const payload = readPayload();
   const key = readKey(payload);
-  if (!force && state.read && Date.now() - state.readAt < READ_MAX_AGE && key === state.readKey) {
+  if (!force && state.read && Date.now() - state.readAt < READ_MAX_AGE && key === state.readKey && !summaryExpired(state.read)) {
     syncSkyAir(); return { freshSummary: null };
   }
   setBusy(true);
@@ -1110,6 +1142,7 @@ async function loadRead(force) {
     store.set({ at: Date.now(), read: r });
     // nothing new to show: leave the page alone (no re-render, no fade). A manual refresh always shows its result.
     if (!revealNext && readSig(r) === shownSig) {   // redraw only so passed times drop ("before 4 PM"), unless a sentence is open
+      armSummaryExpiry(r);
       if (r.summary && !summaryPopOpen()) { shownSkySummary = r.summary; SummaryCard.renderSummary($('summary'), r.summary, appNow(), SUMMARY_OPTS()); }
       redrawEstimate();
       syncSkyAir(); return { freshSummary: r.summary || null };
@@ -1122,7 +1155,7 @@ async function loadRead(force) {
     console.error('read', err);
     const why = navigator.onLine === false ? 'offline' : 'failed';
     const saved = store.get();
-    if (!state.read && saved && saved.read) {
+    if (!state.read && saved && saved.read && !summaryExpired(saved.read)) {
       Object.assign(state, { read: saved.read, readAt: 0 }); renderRead(saved.read, true, why);
     }
     else if (!state.read) { shownSkySummary = null; $('summary').innerHTML = '<p class="sx-none">The summary didn’t load. Refresh to try again.</p>'; }
@@ -1241,7 +1274,7 @@ function showBootRead() {
   Object.assign(state, { read: c.read, readAt: 0 });   // shown now; refreshed in the background
   renderRead(c.read, true, navigator.onLine === false ? 'offline' : undefined);
 }
-if (cached && cached.read && (navigator.onLine === false || Date.now() - cached.at < 30 * 60 * 1000)) {
+if (cached && cached.read && !summaryExpired(cached.read) && (navigator.onLine === false || Date.now() - cached.at < 30 * 60 * 1000)) {
   bootRead = cached;
   if (navigator.onLine === false) showBootRead(); else setTimeout(showBootRead, 1500);
 }

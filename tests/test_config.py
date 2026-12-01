@@ -8,6 +8,8 @@ from config import Config, ConfigError, bearing_in, load_config, public_view, to
 
 REPO = Path(__file__).resolve().parent.parent
 EXAMPLE = (REPO / "config.example.toml").read_text(encoding="utf-8")
+# Most mutation tests need explicit values, while the shipped starter comments defaults out.
+EXAMPLE = re.sub(r'^# ((?:co2|pm|pm_high|rh_dry|rh_good|rh_damp|rh_stop|pollen) = .+)$', r'\1', EXAMPLE, flags=re.M)
 
 
 def root_with(tmp_path, text=EXAMPLE, name="config.toml"):
@@ -20,7 +22,7 @@ def root_with(tmp_path, text=EXAMPLE, name="config.toml"):
 def test_example_loads(tmp_path):
     cfg = load_config({}, root_with(tmp_path))
     assert isinstance(cfg, Config)
-    assert cfg.profiles == {"toddler": True, "sinus": True, "runner": True}
+    assert cfg.profiles == {"toddler": True, "asthma": False, "sinus": True, "over65": False, "runner": True}
     assert cfg.road is None
     assert cfg.demo is False
 
@@ -29,12 +31,12 @@ def test_old_needs_table_still_reads(tmp_path):
     """[needs] is [profiles]' old name (v0.1): a config that still says it keeps working."""
     old = EXAMPLE.replace("[profiles]", "[needs]").replace("runner = true", "runner = false")
     assert "[profiles]" not in old
-    assert load_config({}, root_with(tmp_path, old)).profiles == {"toddler": True, "sinus": True, "runner": False}
+    assert load_config({}, root_with(tmp_path, old)).profiles == {"toddler": True, "asthma": False, "sinus": True, "over65": False, "runner": False}
 
 
 def test_profiles_win_over_the_old_needs_table(tmp_path):
     both = EXAMPLE + "\n[needs]\ntoddler = false\nsinus = false\nrunner = false\n"
-    assert load_config({}, root_with(tmp_path, both)).profiles == {"toddler": True, "sinus": True, "runner": True}
+    assert load_config({}, root_with(tmp_path, both)).profiles == {"toddler": True, "asthma": False, "sinus": True, "over65": False, "runner": True}
 
 
 def test_env_wins_over_file(tmp_path):

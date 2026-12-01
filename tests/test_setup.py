@@ -183,8 +183,8 @@ def test_small_config_defaults_and_single_resolution(root, monkeypatch, capsys):
     assert cfg.place.name == "Denver" and cfg.place.timezone == "America/Denver"
     assert cfg.place.indoor == "Bedroom" and cfg.place.indoor_id == 7001
     assert cfg.place.outdoor is None and cfg.outdoor_from == "model"
-    assert cfg.appliances == () and cfg.profiles == {"toddler": False, "sinus": True, "runner": True}
-    assert cfg.limits == DEFAULT_LIMITS and cfg.road is None
+    assert cfg.appliances == () and cfg.profiles == {"toddler": False, "asthma": False, "sinus": True, "over65": False, "runner": True}
+    assert cfg.limits["pm_high"] == 35 and cfg.limits["pollen"] == 2 and cfg.road is None
     raw = tomllib.loads((root / "config.toml").read_text())
     assert set(raw) == {"place", "profiles", "sources", "home"}
     assert cfg.temp_unit == "F" and "Temperatures in °F" in out   # a US home starts in °F (decision 8), and setup says so
@@ -910,8 +910,8 @@ def written(root):
 def test_a_new_home_starts_with_no_profiles(root, capsys, monitors, calls):
     # An absent [profiles] means every profile (config.py): a new home must say none, so the onboarding asks.
     code, _ = run(root, capsys, env=monitors((IN_SERIAL, "I-9PSL", "3.7.1", None)))
-    assert code == 0 and written(root)["profiles"] == {"toddler": False, "sinus": False, "runner": False}
-    assert home(root).profiles == {"toddler": False, "sinus": False, "runner": False}
+    assert code == 0 and written(root)["profiles"] == {"toddler": False, "asthma": False, "sinus": False, "over65": False, "runner": False}
+    assert home(root).profiles == {"toddler": False, "asthma": False, "sinus": False, "over65": False, "runner": False}
 
 
 def test_connect_prints_the_token_forms_address(root, capsys):
@@ -1033,7 +1033,7 @@ def test_nothing_found_exits_0_with_the_line(root, capsys, monitors, monkeypatch
     # a home without a place or monitor loads (the server starts with it), and nobody is picked yet: "Who lives here" is unset
     home_cfg = load_config({}, root)
     assert home_cfg.place is not None and home_cfg.place.lat is None and not config_monitors(home_cfg)
-    assert home_cfg.profiles == {"toddler": False, "sinus": False, "runner": False}
+    assert home_cfg.profiles == {"toddler": False, "asthma": False, "sinus": False, "over65": False, "runner": False}
     proc = tmp_path / "version"
     proc.write_text("Linux version 5.15 microsoft-standard-WSL2")
     real = localnet.environment_blocker

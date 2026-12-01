@@ -895,6 +895,8 @@ def home_rows(force=False):
     if not mons:   # no Wi-Fi reads: the cloud's rows as they come
         value, info = current_rows(force=force)
         value = place_rows(value)
+        if isinstance(value, list):
+            value = [{**row, 'via': 'cloud'} if isinstance(row, dict) else row for row in value]
     else:
         place = runtime.CFG.place
         wanted = [k for k in config.MONITOR_KINDS if getattr(place, k) is not None or k in mons]

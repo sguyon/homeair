@@ -4,6 +4,16 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { staleWhen, lerp, tipSide, hoursOf, fmtClock, shareOfLimit } = require('../static/summary.js');
 
+test('a saved summary expires on the server deadline or changed household, regardless of JSON key order', () => {
+  const { summaryCurrent } = require('../static/summary.js');
+  const app = { profiles: { asthma: true, runner: false }, limits: { pm: 9, co2: 800 }, stove: null };
+  const summary = { valid_until: '2026-11-29T18:10:00Z', settings: { profiles: { runner: false, asthma: true }, limits: { co2: 800, pm: 9 }, stove: null } };
+  assert.equal(summaryCurrent(summary, app, new Date('2026-11-29T18:09:59Z')), true);
+  assert.equal(summaryCurrent(summary, app, new Date('2026-11-29T18:10:00Z')), false);
+  assert.equal(summaryCurrent(summary, { ...app, stove: 'gas' }, new Date('2026-11-29T18:09:59Z')), false);
+  assert.equal(summaryCurrent(summary, { ...app, limits: { ...app.limits, pm: 15 } }, new Date('2026-11-29T18:09:59Z')), false);
+});
+
 test('when passed is dropped', () => {
   assert.equal(staleWhen({ when: 'before 4 PM', when_end: '2026-11-08T16:00:00-05:00' }, new Date('2026-11-08T16:05:00-05:00')), null);
   assert.equal(staleWhen({ when: 'before 4 PM', when_end: '2026-11-08T16:00:00-05:00' }, new Date('2026-11-08T15:40:00-05:00')), 'before 4 PM');

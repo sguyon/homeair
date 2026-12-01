@@ -549,10 +549,16 @@ def install(server, moment_for_request):
         mid = request_monitor()
         if mid is None:
             view, m = real["page_view"](), moment_for_request()
-            if m.indoor and m.outdoor_from is None:
+            if m.indoor and m.outdoor_from is None and m.profiles is None:
                 return view
             # a hidden one-monitor case: its place without the monitor it lacks, and its source (config.public_view)
             of = m.outdoor_from
+            if m.profiles is not None:
+                from config import PROFILES
+                import profile_rules
+                selected = {key: key in m.profiles for key in PROFILES}
+                view = {**view, 'profiles': selected, 'stove': m.stove,
+                        'limits': profile_rules.values(profile_rules.resolve(selected))}
             place = {**view["place"], **({"outdoor": None} if of is not None else {}), **({} if m.indoor else {"indoor": None})}
             return {**view, "place": place,
                     **({"outdoor_from": {"kind": of if isinstance(of, str) else "monitor", "id": None if isinstance(of, str) else of}}

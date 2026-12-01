@@ -96,16 +96,14 @@ Roads **© OpenStreetMap contributors**, ODbL 1.0; counts from FHWA HPMS; speed 
 
 ## Adding a profile
 
-A profile is code, not a setting. To add one, touch each of these and keep the tests green (`pytest -q && node --test tests/*.test.mjs`):
+A new profile is a code change. The existing IDs are `toddler` (Kids), `asthma`, `sinus` (Allergies), `over65` and `runner`. The new Asthma and Over 65 profiles are off until selected.
 
-- `config.py`: add it to `PROFILES`.
-- `summary.py`: its state in `profiles_row`, and which items serve it.
-- `air_read.py`: its line in `build_profiles`.
-- `phrases.py`: its sentences, in `PILLS`.
-- `static/home.js`, `static/app.js`, `static/summary.js`: its name, icon and wording.
-- `index.html`: its chip under "Profiles" in the Home menu.
-- `config.example.toml`: a commented line under `[profiles]`.
-- `demo/` and its tests: the demo moments are the test fixtures, so a new profile shows up in them in the same commit.
+- Add the label, description and any limit changes to `profile_rules.REGISTRY`. `config.PROFILES` and the setup list use that registry.
+- Add the person's state in `summary.profiles_row`. Indoor temperature and particle actions use the pure helpers in `indoor_rules.py`.
+- Add the icon to `static/icons/profiles.svg` and its mappings in the page and setup scripts. The Home menu builds its list from the registry.
+- Add a commented setting in `config.example.toml` and synthetic cases in `demo/moments.py`. Run the affected profile, Summary, page, tool and alert checks.
+
+Household limits override profile limits. A value equal to the default is treated as unset, including values written by older starter files. `./homeair check --config` reports those keys and warns when a household value is looser than a selected profile's line.
 
 ## The demo on Vercel
 

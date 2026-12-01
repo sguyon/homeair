@@ -4,7 +4,7 @@ The limits behind the actions, the PM2.5 forecast, and the corrected PM2.5 value
 
 ## The limits
 
-The actions come from fixed rules in `summary.py` and `air_read.py`, not a model. Each rule compares a reading with a limit from your `config.toml` (`[limits]`). The defaults, and why:
+The actions come from fixed rules in `summary.py`; `air_read.py` gathers the inputs. `profile_rules.py` resolves each limit: a non-default household value first, then the strictest selected profile, then the default. Each person uses their own lines; Runner also uses Asthma’s lower particle line when selected. Equal-to-default values written by older starter files count as unset. The default lines, and why:
 
 | Limit | Default | Why |
 |---|---|---|

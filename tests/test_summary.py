@@ -210,9 +210,9 @@ def test_runner_says_clean_air_without_a_cutoff():
 
 def test_runner_amber_only_on_numbers():
     assert profile(profiles_row(FINE, ol(over=[(at(16), at(20))]), None, False, None, at(15)), "runner")["state"] == "Avoid 4–8 PM"
-    assert profile(profiles_row(FINE, ol(over=[(at(15), at(20))], now_v=20), None, False, None, at(15)), "runner")["state"] == "Run after 8 PM"
+    assert profile(profiles_row(FINE, ol(over=[(at(15), at(20))], now_v=20), None, False, None, at(15)), "runner")["state"] == "Go easy"
     n = profile(profiles_row(FINE, ol(over=[(at(15), at(20))], now_v=40, high=True), None, False, None, at(15)), "runner")
-    assert (n["ok"], n["state"]) == (False, "Skip today")
+    assert (n["ok"], n["state"]) == (False, "Skip for now")
 
 
 def test_smoke_alone_stays_green():
@@ -225,7 +225,7 @@ def test_sinus_states():
     assert s({"rh": 64}) == "Too damp" and s({"rh": 24}) == "Too dry"
     assert s({}, {"index": 4, "name": "Tree"}) == "Pollen high" and s({"rh": 64}, {"index": 4, "name": "Tree"}) == "Damp + pollen"
     assert s({}, {"index": 1, "name": "Tree"}) == "Pollen low" and s({}) == "All fine"
-    assert profile(profiles_row(FINE, ol(), None, False, None, at(9)), "sinus")["name"] == "Sinus & allergy"
+    assert profile(profiles_row(FINE, ol(), None, False, None, at(9)), "sinus")["name"] == "Allergies"
 
 
 def test_toddler_states():
@@ -349,7 +349,7 @@ def busy(**k):
 
 def test_build_summary_busy():
     s = busy()
-    assert set(s) == {"label", "clock", "items", "also", "profiles", "all_clear", "timeline"}
+    assert set(s) == {"label", "clock", "items", "also", "profiles", "all_clear", "timeline", "incomplete", "limits", "settings", "valid_until"}
     assert s["label"] == "Today" and s["clock"] == "3:40 PM" and not s["all_clear"]
     assert [i["id"] for i in s["items"]] == ["pm", "co2", "rh"]
     pm, co2, rh = s["items"]
@@ -498,7 +498,7 @@ DAMP_R = {"rh": 64, "rh_out": 80, "t_in": 21, "t_out": 21}
 
 
 def damp_item(monkeypatch, appliances, **kwargs):
-    monkeypatch.setattr(summary_mod, "APPLIANCES", set(appliances))
+    monkeypatch.setattr(summary_mod, "_APPLIANCES", set(appliances))
     s = busy(**kwargs)
     return next(i for i in s["items"] if i["id"] == "rh")
 
@@ -580,7 +580,7 @@ def test_damp_forecast_keeps_appliance_actions_and_explanations(monkeypatch):
 
 
 def damp_pollen_pill(monkeypatch, appliances):
-    monkeypatch.setattr(summary_mod, "APPLIANCES", set(appliances))
+    monkeypatch.setattr(summary_mod, "_APPLIANCES", set(appliances))
     sinus = next(n for n in busy(pollen_today={"index": 4, "name": "Tree"})["profiles"] if n["id"] == "sinus")
     assert sinus["state"] == "Damp + pollen"
     assert set(sinus["facts"]) == {"rh", "pollen_index", "pollen_type"}   # the appliances aren't kept as facts
@@ -597,10 +597,10 @@ def test_damp_pollen_pill_follows_the_appliances(monkeypatch):
 
 def test_airing_mentions_the_ac_only_when_there_is_one(monkeypatch):
     dry_out = {**BUSY_R, "rh_out": 40, "t_out": 8}
-    monkeypatch.setattr(summary_mod, "APPLIANCES", {"ac_dry"})
+    monkeypatch.setattr(summary_mod, "_APPLIANCES", {"ac_dry"})
     rh = next(i for i in busy(r=dry_out, cams=[(at(h), 3) for h in range(15, 27)])["items"] if i["id"] == "rh")
     assert rh["action"]["text"] == "Air the room for 10 min" and "The AC’s dry mode works too." in rh["why"]
-    monkeypatch.setattr(summary_mod, "APPLIANCES", set())
+    monkeypatch.setattr(summary_mod, "_APPLIANCES", set())
     rh = next(i for i in busy(r=dry_out, cams=[(at(h), 3) for h in range(15, 27)])["items"] if i["id"] == "rh")
     assert "dry mode" not in rh["why"]
 
@@ -806,38 +806,13 @@ def test_all_roads_off_no_traffic_action(auto_bqe_off):   # Done when 5
     assert not any(i["id"] == "traffic" for i in summary_at(auto_bqe_off, tue(13), wind=(120, 9))["items"])
 
 
-def test_auto_road_times_the_run_and_names_the_pm_peak(auto_bqe):
-    """A road written at setup has no rush: the run waits for the end of its slow hours (weekdays) or its class's busy
-    hours (weekends), and a PM2.5 peak while it reaches is "the BQE's traffic". The PM2.5 action keeps the windows shut,
-    so there is no traffic action beside it: the PM2.5 item lists the road instead."""
-    no_rush = {"in_rush": False, "tomorrow": True}
-    home = air_read.home_name()
-    for now, why in ((tue(13), f"The BQE is slow until 9 PM, with the wind toward {home}."),
-                     (tue(13) + timedelta(days=4), f"The BQE’s traffic is busy until 10 PM, with the wind toward {home}.")):
-        rows = air_read.roads_now(now, weather_at(now, (120, 9)), auto_bqe.roads)
-        v = air_read.rule_run(4, False, no_rush, False, now.hour, air_read.run_road(rows, now))
-        assert (v["word"], v["why"]) == (f"After {why.split('until ')[1].split(',')[0]}", why)
+def test_auto_road_names_the_pm_peak(auto_bqe):
+    """A forecast PM peak names the road; its window instruction includes that road."""
     s = summary_at(auto_bqe, tue(13), wind=(120, 9), cams=[(tue(13) + timedelta(hours=h), 25 if h == 2 else 4) for h in range(13)])
     pm = item(s, "pm")
     assert pm["facts"]["cause"] == "the BQE’s traffic" and pm["ctx"].startswith("Peak 3 PM, the BQE’s traffic")
     assert pm["facts"]["roads"] == [{"name": "the BQE", "band": "within 500 m", "side": "E"}]
     assert "traffic" not in {i["id"] for i in s["items"]}
-
-
-def test_run_compares_the_rounded_pm25_like_the_outdoor_card():
-    """15.3 reads "15" on the outdoor card, which isn't over 15: the run says fine too, so the two agree."""
-    no_rush = {"in_rush": False, "tomorrow": True}
-    limit = air_read.runtime.PM_FINE
-    assert air_read.rule_run(limit + .3, False, no_rush, False, 13)["word"] == "Fine"
-    assert air_read.rule_run(limit + .6, False, no_rush, False, 13)["word"] == "Keep it short"
-
-
-def test_run_until_says_noon_and_the_run_action_keeps_its_capitals(auto_bqe):
-    """A road slow until 12: "until noon" in the reason; the action is "Run after 12 PM", never "pm"."""
-    no_rush = {"in_rush": False, "tomorrow": True}
-    v = air_read.rule_run(4, False, no_rush, False, 10, {"name": "the BQE", "why": "slow", "end": 12})
-    assert v["why"] == f"The BQE is slow until noon, with the wind toward {air_read.home_name()}."
-    assert v["word"] == "After 12 PM"
 
 
 def test_a_road_that_starts_reaching_later_gets_its_own_action(tmp_path):

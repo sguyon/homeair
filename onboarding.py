@@ -72,8 +72,11 @@ def home_patch(text, selection):
     ):
         raise ConfigError("Choose only the profiles and equipment shown in the form.")
     text = set_keys(text, "profiles", {key: key in people for key in PROFILES})
+    stove = selection.get('stove')
+    if stove is not None and stove != 'gas':
+        raise ConfigError('Choose only the equipment shown in the form.')
     return set_keys(
-        text, "home", {"appliances": [key for key in APPLIANCES if key in equipment]}
+        text, "home", {"appliances": [key for key in APPLIANCES if key in equipment], 'stove': stove}
     )
 
 
@@ -85,6 +88,8 @@ def public_state(cfg, progress, monitor_rows, capabilities):
         "place": view["place"],
         "profiles": view["profiles"],
         "appliances": list(cfg.appliances),
+        "stove": cfg.stove,
+        "profile_choices": view['profile_choices'],
         "temp_unit": cfg.temp_unit,
         "roads": road_rows,
         "distance_rings_m": [roads.PRIMARY_MAX_M, roads.REACH_M, roads.FIND_M],
@@ -94,7 +99,7 @@ def public_state(cfg, progress, monitor_rows, capabilities):
         "capabilities": capabilities,
         "steps": {
             "location": cfg.place.lat is not None,
-            "profiles": progress.get("profiles_answered", False),
+            "profiles": progress.get("profiles_answered", False) or any(cfg.profiles.values()),
             "monitors": bool(monitor_rows),
         },
     }

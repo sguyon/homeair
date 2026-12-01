@@ -1,6 +1,8 @@
 """Build the page's air read, profiles, and inputs to the summary rules."""
 
 import math
+import profile_rules
+from dataclasses import replace
 from datetime import timedelta
 
 import road_timing
@@ -15,12 +17,7 @@ SUMMARY_SOURCE_FACTS = ("kind", "name", "distance_km", "area_count", "fallback")
 # ── Air summary (the new page) ──────────────────────────────────────────
 # Rules decide every verdict and every sentence.
 
-# RUSH_WINDOWS, PM_FINE (any hour, though WHO's 15 is a 24-hour average), PM_HIGH, CO2_OPEN, RH_LOW and RH_DAMP
-# come from the config (use_config). The rest are the rules' own lines, not a household's:
-CO2_VERY_HIGH = 1500   # ppm: over it, airing the room is urgent ("bad" tone), not just due ("warn")
-RUN_NIGHT = (21, 5)    # hours [from, to): the run verdict speaks of tonight and the early morning
-SLEEP_HOURS = (17, 7)  # hours [from, to): the toddler's line is about the air before sleep
-MOISTURE_MARGIN_C = 1  # °C: outside air adds moisture when its dew point is this much above the room's
+# The current config owns household lines; the Summary receives them explicitly.
 
 
 def get_wind_cardinal(degrees):
@@ -259,44 +256,6 @@ def rush_state(hour):
     return {"in_rush": False, "name": name, "start": start, "end": end, "tomorrow": not later}
 
 
-def verdict(word, tone, text, action=None, why=None):
-    """action is the short imperative used in the lead when this verdict needs doing; why, the run action's reason."""
-    return {"word": word, "tone": tone, "text": text, "action": action, "why": why}
-
-
-def rule_run(outdoor_pm, smoke, rush, wind_toward, hour, road_run=None):
-    """The run verdict. `rush` and `wind_toward` are the hand-set road's (rush_state, road_traffic); `road_run` the first
-    road written at setup reaching now in its busy hours (run_road), used when the hand-set road says nothing."""
-    if outdoor_pm is None:
-        return verdict("No reading", "muted", "The outdoor monitor has not reported, so there is no run answer.")
-    pm = fmt_num(outdoor_pm)
-    shown = round(outdoor_pm)   # compared as displayed, like the outdoor card: 15.3 reads "15", which isn't over 15
-    if shown > runtime.PM_HIGH:
-        return verdict("Skip it", "bad", f"Outdoor PM2.5 is {pm} µg/m³, over {runtime.PM_HIGH}. Skip the run, and keep the toddler in.")
-    if shown > runtime.PM_FINE or smoke:
-        why = f"Outdoor PM2.5 is {pm} µg/m³, over {runtime.PM_FINE}" if shown > runtime.PM_FINE else "NOAA reports wildfire smoke over the region"
-        return verdict("Keep it short", "warn", f"{why}. Keep a run short and easy.")
-    base = f"Outdoor PM2.5 is {pm} µg/m³, under {runtime.PM_FINE}."
-    if rush["in_rush"] and wind_toward:
-        return verdict(f"After {fmt_hour(rush['end'])}", "warn",
-                       f"{base} The {runtime.ROAD.name} {rush['name']} rush runs until {until_hour(rush['end'])} with the wind toward {home_name()}, so run after that.",
-                       why=f"The {runtime.ROAD.name} rush runs until {until_hour(rush['end'])}, with the wind toward {home_name()}.")
-    if road_run:
-        end, name = fmt_hour(road_run["end"]), road_run["name"][:1].upper() + road_run["name"][1:]
-        until = until_hour(road_run["end"])
-        why = (f"{name} is slow until {until}, with the wind toward {home_name()}." if road_run["why"] == "slow" else
-               f"{name}’s traffic is busy until {until}, with the wind toward {home_name()}.")
-        return verdict(f"After {end}", "warn", f"{base} {why[:-1]}, so run after that.", why=why)
-    if hour >= RUN_NIGHT[0] or hour < RUN_NIGHT[1]:
-        windows = rush_hours()
-        return verdict("Fine", "good", f"{base} Tonight is fine, and so is the morning before the {fmt_hour(windows[0][0])} rush."
-                       if windows else f"{base} Tonight is fine.")
-    if not rush["in_rush"] and not rush.get("tomorrow") and wind_toward:
-        return verdict(f"Fine until {fmt_hour(rush['start'])}", "good",
-                       f"{base} Fine for a run, and for the toddler outside, until {until_hour(rush['start'])}. Then the {runtime.ROAD.name} rush starts, with the wind toward {home_name()}.")
-    return verdict("Fine", "good", f"{base} Fine for a run, and for the toddler outside.")
-
-
 def clock_label(ts, now_local):
     label = ts.strftime("%-I:%M %p")
     return label if ts.date() == now_local.date() else label + " yesterday"
@@ -322,47 +281,6 @@ def co2_of(r):
 
 def rh_in_of(r):
     return sources.fnum(r.get("rhum", r.get("rhum_corrected")))
-
-
-def build_profiles(co2, rh, pm_out, adds_moisture, pollen, top_pollen, actions, run_item, co2_run, now):
-    """One line per profile, in the header pill's order: Toddler, Sinus & allergy, Runner.
-    Each profile is paired with the card that holds its evidence (metric)."""
-    keyed = {a["key"]: a for a in actions}
-    evening = now.hour >= SLEEP_HOURS[0] or now.hour < SLEEP_HOURS[1]
-
-    # Toddler: the indoor air (CO2), unless the outside air keeps them in.
-    if pm_out is not None and pm_out > runtime.PM_HIGH:
-        tod = ("bad", "Keep the toddler inside", f"Outdoor PM2.5 is {fmt_num(pm_out)}, over {runtime.PM_HIGH}.")
-    elif co2 is not None and co2 > runtime.CO2_OPEN:
-        since = co2_run["label"] if co2_run else ""
-        tod = ("bad" if co2 > CO2_VERY_HIGH else "warn", "Open a window before sleep" if evening else "Air the room",
-               f"CO₂ has been over {runtime.CO2_OPEN} {since}." if since and since != "all day" else f"CO₂ is {co2:.0f} ppm, over {runtime.CO2_OPEN}.")
-    elif co2 is not None:
-        tod = ("good", "Fresh air for sleep" if evening else "Fresh air indoors", f"CO₂ is {co2:.0f} ppm, under {runtime.CO2_OPEN}.")
-    else:
-        tod = ("muted", "No indoor reading", "The indoor monitor has not reported.")
-
-    # Sinus & allergy: humidity first, then pollen.
-    pol = (top_pollen.get("index") or 0) if top_pollen else None
-    if "humidity" in keyed:
-        a = keyed["humidity"]
-        sin = ("warn", a["text"], a["why"])
-    elif "pollen" in keyed:
-        sin = ("warn", "Limit time outside", keyed["pollen"]["why"])
-    elif rh is not None:
-        sin = ("good", "Nothing to do", f"Humidity is {rh:.0f}%" + (f" and pollen is {pol} of 5." if pol is not None else "."))
-    else:
-        sin = ("muted", "No indoor reading", "The indoor monitor has not reported humidity.")
-
-    # Runner: the run verdict from the rules.
-    run = keyed.get("run") or run_item
-    rn = (run["tone"], run["text"], run["why"]) if run else ("muted", "No outdoor reading", "The outdoor monitor has not reported.")
-
-    def profile(pid, name, metric, v):
-        return {"id": pid, "name": name, "metric": metric, "tone": v[0], "action": v[1], "why": v[2]}
-    out = [profile("toddler", "Toddler", "co2", tod), profile("sinus", "Sinus & allergy", "humidity", sin), profile("runner", "Runner", "pm", rn)]
-    out[1]["pollen"] = [{"name": q.get("name"), "index": q.get("index") or 0, "in_season": bool(q.get("in_season"))} for q in (pollen or [])]
-    return out
 
 
 def summary_inputs(payload, co2, rh, rh_out, t_in, t_out, pm_out, pts_in, pts_out, now, source=None):
@@ -397,7 +315,17 @@ def summary_inputs(payload, co2, rh, rh_out, t_in, t_out, pm_out, pts_in, pts_ou
     sun.extend({"t": t, "kind": "Sunset"} for t in sets if t is not None)
     days = sources.get_pollen_days() if sources.pollen_live() else {"today": [], "tomorrow": []}
     top = lambda types: max(types, key=lambda q: q.get("index") or 0) if types else None
+    cfg = runtime.CFG
+    view = runtime.page_view()
+    cfg = replace(cfg, profiles=view.get('profiles') or {}, stove=view.get('stove'))
+    if (view.get('public') or {}).get('id'):
+        cfg = replace(cfg, limit_overrides={})
+    indoor_row = observation(payload, 'indoor', temp=t_in, pm=sources.fnum(payload.get('indoor_pm25')))
+    outside_row = (observation(payload, 'outdoor', temp=t_out, pm=pm_out) if source is None else
+                   {**(source.get('row') or {}), 'id': (source.get('row') or {}).get('locationId'),
+                    'at': (source.get('row') or {}).get('timestamp'), 'temp': t_out, 'pm': pm_out, 'via': 'public'} if source['kind'] == 'monitor' else None)
     return {"r": {"co2": co2, "rh": rh, "rh_out": rh_out, "t_in": t_in, "t_out": t_out, "pm_now": pm_out},
+            'cfg': cfg, 'indoor_observation': indoor_row, 'outdoor_observation': outside_row,
             "cams": cams, "hourly": hourly,
             "co2_pts": [(t, co2_of(x)) for t, x in pts_in], "rh_pts": [(t, rh_in_of(x)) for t, x in pts_in],
             "pm_past": pm_past, "smoke": sources.get_smoke_data() if not sources.source_state("smoke") else False,
@@ -412,6 +340,15 @@ def summary_inputs(payload, co2, rh, rh_out, t_in, t_out, pm_out, pts_in, pts_ou
             **({} if indoor_monitor() else {"indoor": False}),
             **({"pm_past_model": True} if pm_past_model else {}),
             **({"area_factor": source["area_factor"]} if source and source.get("area_factor") is not None else {})}
+
+
+def observation(payload, kind, *, temp, pm):
+    """Values and provenance from the same posted monitor row; no separate server read."""
+    return {'id': payload.get(kind + '_location_id'), 'at': payload.get(kind + '_at'),
+            'via': payload.get(kind + '_via'), 'stale': payload.get(kind + '_stale'),
+            'offline': payload.get(kind + '_offline'),
+            'temp': temp if type(payload.get(kind + '_temp_c')) in (int, float) else None,
+            'pm': pm if type(payload.get(kind + '_pm25')) in (int, float) else None}
 
 
 def rush_windows(hourly, now):
@@ -479,82 +416,27 @@ def build_air_read(payload):
     pollen = sources.get_pollen_data(runtime.HOME_LAT, runtime.HOME_LON) if sources.pollen_live() else []
     rush = rush_state(now.hour)
 
-    in_dp, out_dp = dew_point_c(t_in, rh), dew_point_c(t_out, rh_out)
-    if out_dp is None:
-        out_dp = sources.fnum(weather.get("dew_point_2m"))
-    adds_moisture = in_dp is not None and out_dp is not None and out_dp - in_dp > MOISTURE_MARGIN_C
     pts_in = sources.history_points(payload.get("indoor_location_id"), now)
     if source is None:
         pts_out = sources.history_points(payload.get("outdoor_location_id"), now)
     else:   # a public monitor's history calibrates the forecast exactly as an own monitor's; an estimate has none
         pts_out = sources._row_points(source["history"], now) if source["kind"] == "monitor" else []
 
-    co2_run = stretch(pts_in, co2_of, lambda v: v > runtime.CO2_OPEN, now)
-
-    # ── Actions, ranked by the rules ──
-    actions = []  # each: {"key", "text", "why", "tone"}
-    if co2 is not None and co2 > runtime.CO2_OPEN:
-        since = co2_run["label"] if co2_run else ""
-        if pm_out is not None and pm_out > runtime.PM_HIGH:
-            actions.append({"key": "window", "tone": "warn", "text": "Keep windows shut for now",
-                            "why": f"CO₂ is {co2:.0f}, but the air outside is not clean ({fmt_num(pm_out)})."})
-        else:
-            short = adds_moisture and rh is not None and rh > runtime.RH_DAMP
-            actions.append({"key": "window", "tone": "bad" if co2 > CO2_VERY_HIGH else "warn",
-                            "text": "Open a window for a few minutes" if short else "Open a window",
-                            "why": f"CO₂ has been over the {runtime.CO2_OPEN} limit {since}." if since and since != "all day"
-                                   else f"CO₂ is {co2:.0f}, over the {runtime.CO2_OPEN} limit."})
-    if rh is not None and rh > runtime.RH_DAMP:
-        window_too = any(a["key"] == "window" for a in actions)
-        actions.append({"key": "humidity", "tone": "warn",
-                        "text": "Air the room briefly, then dry it" if window_too and adds_moisture else "Dry the indoor air",
-                        "why": f"The room is too damp ({rh:.0f}%)" + (", and the air outside holds more water." if adds_moisture else ".")})
-    elif rh is not None and rh < runtime.RH_LOW:
-        actions.append({"key": "humidity", "tone": "warn", "text": "Add moisture to the air",
-                        "why": f"The air is dry ({rh:.0f}%), which irritates sinuses."})
-    run_v = rule_run(pm_out, smoke, rush, wind_toward, now.hour, run_road(roads_now(now, wx), now))
-    run_item = None
-    w = run_v["word"]
-    if w == "Skip it":
-        actions.append({"key": "run", "tone": "bad", "text": "Skip the run", "why": f"Outdoor PM2.5 is {fmt_num(pm_out)}, over {runtime.PM_HIGH}."})
-    elif w == "Keep it short":
-        actions.append({"key": "run", "tone": "warn", "text": "Keep a run short and easy", "why": run_v["text"].split(". ")[0] + "."})
-    elif w.startswith("After"):
-        actions.append({"key": "run", "tone": "warn", "text": "Run " + w[0].lower() + w[1:], "why": run_v["why"]})   # "Run after 8 PM": the hour keeps its capitals
-    elif w.startswith("Fine until"):
-        run_item = {"key": "run", "tone": "good", "text": "Run before " + w[11:], "why": f"The air outside is clean; the {w[11:]} rush blows this way."}
-    elif w == "Fine":
-        night = now.hour >= RUN_NIGHT[0] or now.hour < RUN_NIGHT[1]
-        windows = rush_hours()
-        run_item = {"key": "run", "tone": "good", "text": f"Run tonight or before {fmt_hour(windows[0][0])}" if night and windows else "Fine to run",
-                    "why": "The air outside is clean" + (f"; the {fmt_hour(windows[0][0])} rush blows this way." if night and wind_toward and windows else ".")}
-    top_pollen = max(pollen, key=lambda q: q.get("index") or 0) if pollen else None
-    if top_pollen and (top_pollen.get("index") or 0) >= runtime.LIMITS["pollen"]:
-        actions.append({"key": "pollen", "tone": "warn", "text": "Limit time outside", "why": f"{top_pollen['name']} pollen is {top_pollen['index']} of 5."})
-    profiles = profiles_on(build_profiles(co2, rh, pm_out, adds_moisture, pollen, top_pollen, actions, run_item, co2_run, now))
-    order = {"window": 0, "humidity": 1, "run": 2, "pollen": 3}
-    actions.sort(key=lambda a: ({"bad": 0, "warn": 1}.get(a["tone"], 2), order[a["key"]]))
-
-    if actions:
-        head, also = actions[0], actions[1:] + ([run_item] if run_item else [])
-        tone, why = head["tone"], head["why"]
-    else:
-        also, tone = [], "good"
-        if run_item and run_item["text"].startswith("Run before"):
-            why = f"The air outside is clean, and the {runtime.ROAD.name} {rush['name']} rush starts at {fmt_hour(rush['start'])}."
-        elif run_item:
-            why = run_item["why"]
-        else:
-            why = "Every reading is inside its limit."
-
-    result = {
-        "generated_at": now.isoformat(), "clock": now.strftime("%-I:%M %p"), "status": tone, "why": why,
-        "also": [{"text": a["text"], "why": a["why"], "tone": a["tone"]} for a in also],
-        "profiles": profiles,
-    }
+    result = {'generated_at': now.isoformat(), 'clock': now.strftime('%-I:%M %p')}
     # the new card: items, profiles and the day chart, all from the rules (summary.py)
     summary_in = summary_inputs(payload, co2, rh, rh_out, t_in, t_out, pm_out, pts_in, pts_out, now, source)
     result["summary"] = safe_summary(summary_in)
+    card = result['summary'] or {}
+    items = card.get('items') or []
+    missing = card.get('incomplete') or []
+    result['status'] = 'warn' if items else 'muted' if missing else 'good'
+    result['why'] = items[0]['why'] if items else 'No current reading for: ' + ', '.join(missing) + '.' if missing else 'Every reading is inside its limit.'
+    result['also'] = [{'text': item['action']['text'], 'why': item['why'], 'tone': 'warn'} for item in items[1:]]
+    result['profiles'] = [{'id': person['id'], 'name': person['name'], 'metric': {'toddler': 'co2', 'sinus': 'humidity', 'over65': 'temperature'}.get(person['id'], 'pm'),
+                           'tone': 'muted' if person['ok'] is None else 'good' if person['ok'] else 'warn',
+                           'action': person['state'], 'why': person['why']} for person in card.get('profiles') or []]
+    result['limits'] = card.get('limits') or {}
+
     result["inputs"] = source_inputs(weather, pollen, source)
     if source is not None:   # the facts the explanations name the source with (phrases.py and the page word them)
         result["outdoor_source"] = {k: source[k] for k in SUMMARY_SOURCE_FACTS}

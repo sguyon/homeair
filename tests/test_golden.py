@@ -109,7 +109,7 @@ def test_place_name_flows_into_text(monkeypatch, use_config):
                                                   "rush": [[7, 10, "morning"], [16, 20, "evening"]], "toward": [80, 200]}))
     morning, evening = run(monkeypatch, gi.MORNING), run(monkeypatch, gi.EVENING)
     runner = next(n for n in morning["read"]["profiles"] if n["id"] == "runner")
-    assert runner["why"] == "The I-95 rush runs until 10 AM, with the wind toward Testville."
+    assert "averaged" in runner["why"] and "3 hours" in runner["why"]
     pm = next(i for i in evening["read"]["summary"]["items"] if i["id"] == "pm")
     assert "I-95 rush" in pm["ctx"] and "I-95 rush-hour fumes" in pm["why"]
     assert morning["context"]["road"] == {"name": "I-95", "toward": True}

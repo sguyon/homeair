@@ -444,7 +444,7 @@ def write_found(root, chosen, unit_country):
         for kind in KINDS:
             if kind in chosen:
                 lines += [f"{kind} = {json.dumps(phrases.PLACE_DEFAULTS[kind])}", f'{kind}_serial = "{chosen[kind].serial}"']
-        # no profile yet: an absent [profiles] means every one (config.py), and "Who lives here" starts unset
+        # no profile yet: an absent [profiles] enables the three legacy profiles (config.py), and "Who lives here" starts unset
         lines += ["", "[profiles]", *(f"{key} = false" for key in PROFILES)]
         unit = str(unit_country.get("temperatureUnit") or "")
         if unit:
@@ -1477,7 +1477,7 @@ def parser():
                                              "start Home Air, add the skill, open the page and check it. Usually run as "
                                              "./homeair setup (./homeair help lists the short commands).")
     ap.add_argument("--address", help="an address, neighborhood or nearby landmark with its city")
-    ap.add_argument("--profiles", help="toddler,sinus,runner, or none")
+    ap.add_argument("--profiles", help=", ".join(PROFILES) + ", or none")
     ap.add_argument("--indoor-id", type=int, help="which indoor monitor, only when ambiguous")
     ap.add_argument("--outdoor-id", type=int, help="which outdoor monitor, only when ambiguous")
     ap.add_argument("--monitor", metavar="SERIAL",

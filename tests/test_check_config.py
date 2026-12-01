@@ -1,3 +1,4 @@
+import re
 import sys
 from pathlib import Path
 
@@ -8,6 +9,9 @@ import check_config  # noqa: E402
 import pytest  # noqa: E402
 
 EXAMPLE = (REPO / "config.example.toml").read_text(encoding="utf-8")
+COMMENTED_EXAMPLE = EXAMPLE
+# Most mutation tests need explicit values, while the shipped starter comments defaults out.
+EXAMPLE = re.sub(r'^# ((?:co2|pm|pm_high|rh_dry|rh_good|rh_damp|rh_stop|pollen) = .+)$', r'\1', EXAMPLE, flags=re.M)
 
 
 @pytest.fixture(autouse=True)
@@ -87,7 +91,7 @@ def test_route_missing(tmp_path, capsys):
 
 def test_unknown_profile(tmp_path, capsys):
     code, out = run(tmp_path, EXAMPLE.replace("toddler = true", "toddler = true\ndog = true"), capsys=capsys)
-    assert code == 1 and "profiles.dog is not a profile the page knows" in out and "toddler, sinus, runner" in out
+    assert code == 1 and "profiles.dog is not a profile the page knows" in out and "toddler, asthma, sinus, over65, runner" in out
 
 
 def test_old_needs_table_is_a_note_not_a_problem(tmp_path, capsys):
@@ -109,7 +113,14 @@ def test_both_tables_profiles_wins(tmp_path, capsys):
 
 
 def test_example_has_no_note(tmp_path, capsys):
-    assert "Note:" not in run(tmp_path, capsys=capsys)[1]
+    assert "Note:" not in run(tmp_path, text=COMMENTED_EXAMPLE, capsys=capsys)[1]
+
+
+def test_check_validates_resolved_humidity_not_legacy_default_keys(tmp_path, capsys):
+    text = EXAMPLE.replace('# asthma = false', 'asthma = true').replace('rh_damp = 60', 'rh_damp = 52')
+    # The written stop55 is an old default, so Asthma resolves it to45 (below the custom52).
+    code, out = run(tmp_path, text=text, capsys=capsys)
+    assert code == 0 and 'Config OK' in out and 'Problem:' not in out
 
 
 def test_limits_order(tmp_path, capsys):

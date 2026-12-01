@@ -30,41 +30,51 @@ pollen_zip = "19103"
 # region = "Philadelphia"
 
 [profiles]
-# Which of the three profiles fit this home. Each is true or false.
-# A toddler at home: CO2 and the air at sleep time, and whether outdoor air is fine for them.
+# Which profiles fit this home. Each is true or false.
+# Kids (children and babies): CO2 and the air at sleep time, and whether outdoor air is fine for them.
 toddler = true
 # Sinus trouble or allergies: humidity and pollen.
 sinus = true
 # Someone who runs outdoors: when the outdoor air makes a run worth it.
 runner = true
+# Stricter particle and humidity limits. New profiles are off unless selected.
+# asthma = false
+# Heat and cold indoors.
+# over65 = false
 
 [home]
 # What you have to dry a damp room: "dehumidifier", "ac_dry" (an AC with a dry mode), both, or [] for neither.
 # Default: none. Add only what you have. With both, the humidity action says to run the dehumidifier.
 appliances = []
+# Gas cooking can be one possible source when indoor particles are high.
+# stove = "gas"
 # The temperature unit the page starts in: "F" or "C". Setup sets "F" for a home in the US. A viewer can still switch in the
 # Weather menu, and that choice is kept on their device.
 temp_unit = "C"
 
 [limits]
 # Indoor CO2 (ppm) above which the page says to ventilate.
-co2 = 800
+# co2 = 800
 # Outdoor PM2.5 (ug/m3) above which air is called poor.
-pm = 15
+# pm = 15
 # Outdoor PM2.5 (ug/m3) above which air is called bad.
-pm_high = 35
+# pm_high = 35
 # Indoor relative humidity (%) below which air is called dry.
-rh_dry = 30
+# rh_dry = 30
 # Indoor relative humidity (%) at the top of the comfortable band: the indoor card says "Comfortable"
 # from rh_dry up to this, and "A little damp" from here up to rh_damp.
-rh_good = 50
+# rh_good = 50
 # Indoor relative humidity (%) above which air is called damp.
-rh_damp = 60
+# rh_damp = 60
 # Indoor relative humidity (%) the damp-room action aims for: when the room is over rh_damp,
 # the page says to run the dehumidifier (or the AC's dry mode, see [home]) until it's under this.
-rh_stop = 55
+# rh_stop = 55
 # Pollen level (0 to 5) from which the page warns.
-pollen = 3
+# pollen = 3
+
+# Indoor temperature (°C), for Over 65: action below the minimum or above the maximum.
+# room_temp_min = 18
+# room_temp_max = 26
 
 [sources]
 # Only without an outdoor monitor (ignored with one): where outdoor PM2.5 comes from. A nearby public AirGradient

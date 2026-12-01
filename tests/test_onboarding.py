@@ -351,3 +351,39 @@ def test_reloaded_form_reads_file_choices_and_revision_together(home):
     state=bootstrap(c)
     assert state['profiles']['toddler'] is True and state['temp_unit']=='F'
     assert state['revision']==config.revision(path)
+
+
+def test_new_rules_use_cloud_row_metadata_in_page_tools_and_alerts_without_saving(home, canned, monkeypatch):
+    import agent_tools
+    import alerts
+    import sources
+    from datetime import datetime, timezone
+    c, path = home
+    text = config.set_keys(SEED, 'place', {'indoor': 'Bedroom', 'indoor_id': 7001, 'outdoor': 'Porch', 'outdoor_id': 7002})
+    text = config.set_keys(text, 'profiles', {key: key in ('asthma', 'over65') for key in config.PROFILES})
+    path.write_text(text)
+    server.use_config(config.load_config(os.environ))
+    now = datetime(2026, 11, 29, 18, tzinfo=timezone.utc)
+    monkeypatch.setattr(server, 'MODE', 'live')
+    monkeypatch.setattr(sources, 'local_now', lambda: now)
+    rows = [{'locationType':kind, 'locationId':mid, 'timestamp':now.isoformat(), 'atmp':temp,
+             'rco2':600, 'rhum':45, 'pm02_corrected':pm} for kind,mid,temp,pm in [('indoor',7001,29,22),('outdoor',7002,18,4)]]
+    monkeypatch.setattr(sources, 'current_rows', lambda force=False: (rows, {'state':'fresh','age':0}))
+    seen=[]
+    def fetch(route, body=None):
+        if route == '/api/current':
+            return c.get(route, base_url=BASE).get_json()
+        seen.append(body)
+        return c.post(route, base_url=BASE, json=body).get_json()
+    got=agent_tools.read_now(fetch)
+    payload=seen[-1]
+    assert payload['indoor_at']==now.isoformat() and payload['indoor_via']=='cloud' and payload['indoor_temp_c']==29
+    assert got['read']['summary']['incomplete']==[]
+    ids=[item['id'] for item in got['read']['summary']['items']]
+    assert ids[:2]==['indoor_temp','indoor_pm']
+    alert,offline,_=alerts.read_items(fetch,now)
+    assert not offline and [item['id'] for item in alert]==ids
+    bad=c.post('/api/analyze',base_url=BASE,json={**payload,'indoor_pm25':True,'indoor_at':None,'profiles':['runner']}).get_json()
+    assert bad['summary']['incomplete']==['indoor_temp','indoor_pm'] and bad['summary']['all_clear'] is False
+    assert bad['status'] != 'good' and 'Every reading is inside' not in bad['why']
+    assert path.read_text()==text

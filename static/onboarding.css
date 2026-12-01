@@ -67,6 +67,22 @@ body.setup-page {margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 In
 .setup-equipment {border:0;padding:0;margin:26px 0 0;min-width:0}
 .setup-equipment legend {font-size:17px;line-height:1.3;font-weight:600;margin:0;padding:0}
 .setup-equipment>p {font-size:14px;color:var(--soft);line-height:1.45;margin:6px 0 8px}
+#profile-choices {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
+#equipment-choices {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
+.setup-choice {display:flex;align-items:center;gap:12px;min-height:80px;padding:12px 8px;border:1px solid transparent;border-bottom-color:var(--line);border-radius:8px;cursor:pointer;box-sizing:border-box}
+.setup-choice:hover {background:var(--tile)}
+.setup-choice:has(:checked) {background:var(--accent-soft)}
+.setup-choice:has(:focus-visible) {outline:2px solid var(--accent-ink);outline-offset:2px}
+.setup-choice>span {flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.setup-choice strong {font-size:16px;line-height:1.4;font-weight:600;color:var(--ink)}
+.setup-choice>span>span {font-size:14px;line-height:1.45;color:var(--soft)}
+.setup-choice input {width:18px;height:18px;flex:none;margin:0;accent-color:var(--accent-ink)}
+.setup-choice .i {width:22px;height:22px}
+@media(max-width:540px) {
+  #profile-choices,#equipment-choices {grid-template-columns:1fr}
+  .setup-choice {min-height:76px;padding:12px 4px}
+  #equipment-choices .setup-choice {align-items:center;gap:12px}
+}
 @media(max-width:720px) {
   .setup-shell {margin-top:12px}
   .setup-brand {margin-bottom:12px}

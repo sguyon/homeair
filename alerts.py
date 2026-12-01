@@ -119,7 +119,10 @@ def read_items(fetch, now):
         return None
     offline = _offline(rows, now)
     items = alert_rules.without_offline((got["read"].get("summary") or {}).get("items") or [], offline)
-    return items, offline, _fresh_readings(rows, offline, now)
+    readings = _fresh_readings(rows, offline, now)
+    if readings:
+        readings['limits'] = {k: row['value'] for k, row in ((got['read'].get('summary') or {}).get('limits') or {}).items()}
+    return items, offline, readings
 
 
 class Checker:

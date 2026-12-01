@@ -1,6 +1,6 @@
 import re
 
-from phrases import LIBRARY, LIMIT_FACTS, PILLS, why, pill_why, compass, fill
+from phrases import LIBRARY, limit_facts, PILLS, why, pill_why, compass, fill
 
 FULL_FACTS = {
     "co2": {"co2": 1240, "since": "noon", "rush_start": "4 PM", "temp_at": 7, "temp_time": "11 PM", "clean_at": "8 PM"},
@@ -105,7 +105,7 @@ def test_damp_wording_follows_the_dew_point():
 
 
 def test_outdoor_co2_number_is_a_fact():
-    assert "420" in why("co2", {"co2": 1240}) and 420 in LIMIT_FACTS.values()
+    assert "420" in why("co2", {"co2": 1240}) and 420 in limit_facts().values()
 
 
 # ── A home with one monitor: where its outdoor PM2.5 comes from, and the profiles it can't judge ──
@@ -121,7 +121,7 @@ def timing(facts):
 
 def test_own_outdoor_monitor_sentences_unchanged():
     assert why("pm", {"pm": 25, "forecast_fit": "calibrated"}).endswith(
-        f"{FORECAST}, scaled to what your {LIMIT_FACTS['outdoor']} monitor measured over the last day.")
+        f"{FORECAST}, scaled to what your {limit_facts()['outdoor']} monitor measured over the last day.")
     assert why("pm", {"pm": 25, "forecast_fit": "anchored", "monitor_label": "this monitor"}).endswith(
         f"{FORECAST}, started from this monitor’s reading now.")
 

@@ -46,13 +46,13 @@ def test_rush_moment_sends_pm_then_co2(c):
     p = phone()
     sends = step([p], items, at)
     pm_end = next(i for i in items if i["id"] == "pm")["action"]["when_end"]
-    assert len(sends) == 1 and sends[0].keys == [f"pm:{pm_end}"]   # the live sky's quieter rush: no damp item
+    assert len(sends) == 1 and sends[0].keys == [f"pm:{pm_end}", "pollen"]   # the live sky's quieter rush: no damp item
     assert sends[0].title == "Traffic exhaust outside"
-    assert sends[0].body == "Keep windows shut until 11 AM (PM2.5 up to 33 µg/m³, over the 15 limit)."
+    assert sends[0].body == "Keep windows shut until 11 AM (PM2.5 up to 33 µg/m³, over the 25 limit). Also: keep windows shut today."
     later = step([p], items, at.replace(hour=11, minute=0))
     assert len(later) == 1 and later[0].keys == ["co2"]
     assert later[0].title == "CO₂ is high inside"   # it is 11 AM: "after 11 AM" would read as not yet
-    assert later[0].body == "Open a window for 10 min (1,250 ppm, over the 800 limit)."
+    assert later[0].body == "Air out (1,250 ppm, over the 800 limit)."
 
 
 def test_a_road_action_alone_has_a_title_and_names_its_road():
@@ -338,12 +338,13 @@ def test_one_notification_per_check():
 
 
 def test_a_decimal_limit_reads_as_the_page_writes_it(monkeypatch):
-    monkeypatch.setitem(summary.LIMITS, "rh_damp", 60.5)
     damp = item("rh", "Run the dehumidifier", "now", label="Humidity inside", num="66", unit="%", ctx="6 points over 60.5",
-                facts={"rh": 66, "dry": False})
+                facts={"rh": 66, "dry": False, "limit": 60.5})
     assert notification_text(damp)[1] == "Run the dehumidifier (66%, over the 60.5% limit)."
-    monkeypatch.setitem(summary.LIMITS, "co2", 750.5)
-    assert notification_text(CO2)[1] == "Open a window for 10 min (1,240 ppm, over the 750.5 limit)."
+    from copy import deepcopy
+    co2 = deepcopy(CO2)
+    co2.setdefault("facts", {})["limit"] = 750.5
+    assert notification_text(co2)[1] == "Open a window for 10 min (1,240 ppm, over the 750.5 limit)."
 
 
 def test_offline_monitor_items_are_left_out():

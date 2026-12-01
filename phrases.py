@@ -9,14 +9,22 @@ skipped, so no sentence ever prints an empty slot. Every number comes from the f
 """
 import re
 
-from config import DEFAULT_LIMITS as _L
+import profile_rules
 
 # the server fills the limits and the monitor labels from the config at import. co2_outdoor is the usual outdoor CO₂
 # in ppm (the global average is about 420), the floor a short airing brings a room toward. PLACE_DEFAULTS: the monitor
 # labels when the config names none (the server puts them back before each config, so a dropped monitor's name goes).
 PLACE_DEFAULTS = {"indoor": "home", "outdoor": "outdoor"}
-LIMIT_FACTS = {"co2_limit": _L["co2"], "co2_outdoor": 420, "rh_damp": _L["rh_damp"], "rh_dry": _L["rh_dry"],
-               "rh_stop": _L["rh_stop"], "pm_limit": _L["pm"], "pm_high": _L["pm_high"], **PLACE_DEFAULTS}
+CO2_OUTDOOR = 420  # ppm: usual outdoor CO₂, the floor a short airing approaches
+
+
+def limit_facts(limits=None, place=None):
+    limits = limits if limits is not None else profile_rules.values(profile_rules.household_limits())
+    labels = {key: getattr(place, key, None) or value for key, value in PLACE_DEFAULTS.items()}
+    return {'co2_limit': limits['co2'], 'co2_outdoor': CO2_OUTDOOR, 'rh_damp': limits['rh_damp'],
+            'rh_dry': limits['rh_dry'], 'rh_stop': limits['rh_stop'], 'pm_limit': limits['pm'],
+            'pm_high': limits['pm_high'], **labels}
+
 
 # each item's (i): its effect, now and timing sentences, as described at the top
 LIBRARY = {
@@ -30,7 +38,7 @@ LIBRARY = {
                    "Close it after ten minutes: it’s {temp_at}° by {temp_time}."],
     },
     "rh_damp": {
-        "effect": ["Above {rh_damp}%, mold and dust mites grow, which is hard on sinuses."],
+        "effect": ["{rh_effect}", "Above {rh_damp}%, mold and dust mites grow, which is hard on sinuses."],
         "now": ["{drier_on}The air outside is drier, so ten minutes of airing helps.",
                 "{wetter_on}Outside is wetter ({rh_out}%), so a window won’t dry the room."],
         "timing": ["Outside gets drier at {dry_at}, so ten minutes of airing helps.",
@@ -44,7 +52,7 @@ LIBRARY = {
         "timing": [],
     },
     "pm": {
-        "effect": ["Fine particles reach deep into the lungs. The line is {pm_limit}, WHO’s guideline for a 24-hour average, used here for any hour."],
+        "effect": ["{pm_effect}", "Fine particles reach deep into the lungs. The line is {pm_limit}, WHO’s guideline for a 24-hour average, used here for any hour."],
         "now": ["The {rush_wind} wind carries {road} rush-hour fumes onto the block.",
                 "The {rush_wind} wind carries {traffic_road}’s exhaust onto the block.",
                 "{smoke_on}NOAA reports wildfire smoke over the region.",
@@ -168,7 +176,7 @@ def traffic_while(wind, calm):
 
 
 def _derived(facts):
-    f = {**LIMIT_FACTS, **{k: v for k, v in facts.items() if v is not None}}
+    f = {**limit_facts(), **{k: v for k, v in facts.items() if v is not None}}
     cause = str(f.get("cause") or "")
     if cause.endswith(" rush") and f.get("wind_dir") is not None:   # "<road> rush", from summary.build_summary
         f["road"] = cause[:-len(" rush")]

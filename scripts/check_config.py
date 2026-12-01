@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from config import DEFAULT_LIMITS, parse_dotenv, OLD_PROFILES_TABLE, PROFILES, ConfigError, _clean, limit_order_problems, load_config, located, real_value, route_path  # noqa: E402
+from config import parse_dotenv, OLD_PROFILES_TABLE, PROFILES, ConfigError, _clean, load_config, located, real_value, route_path  # noqa: E402
 import publicmap  # noqa: E402
 from publicmap import AREA_KM, AREA_MIN_MONITORS, NEARBY_SOURCE_KM, PINNED_OFFLINE_DAYS  # noqa: E402
 
@@ -67,11 +67,8 @@ def extra_problems(raw: dict, root: Path, online: bool = False) -> list[str]:
     for k in profiles:
         if k not in PROFILES:
             out.append(f"{table}.{k} is not a profile the page knows. Use only: {', '.join(PROFILES)}")
-    limits = raw.get("limits") if isinstance(raw.get("limits"), dict) else {}
-
-    numbers = {k: v for k, v in limits.items() if k in DEFAULT_LIMITS and isinstance(v, (int, float)) and not isinstance(v, bool)}
-    if len(numbers) == len([k for k in limits if k in DEFAULT_LIMITS]):   # a non-number is load_config's to report
-        out += limit_order_problems(numbers)
+    # load_config validates the resolved profile/household lines. Checking raw values
+    # here would misread equal-to-default legacy keys as explicit overrides.
     road = raw.get("road")
     if isinstance(road, dict) and isinstance(road.get("route"), str):
         if not route_path(road["route"], root).is_file():
@@ -236,6 +233,13 @@ def main(argv, env, root: Path = ROOT) -> int:
         print(f"{k} {'set' if ok else 'missing'}")
     if cfg:
         print(outdoor_source_line(cfg))
+        if cfg.default_limit_keys:
+            default_keys = ', '.join('limits.' + key for key in cfg.default_limit_keys)
+            print(f'Note: {default_keys} equal their defaults; remove them to let profiles adjust those limits.')
+        import profile_rules
+        for pid in cfg.profiles:
+            if cfg.profiles[pid] and (note := profile_rules.override_note(cfg, pid)):
+                print('Note: ' + note)
         if not located(cfg):
             print("Place: not set yet (weather, pollen, smoke and nearby monitors need it)")
     for note in (old_name_note(raw), outdoor_from_note(raw)):

@@ -5,7 +5,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from summary import LIMITS, NIGHT, clock, fmt_range
+from summary import NIGHT, clock, fmt_range
+import profile_rules
 
 WINDOW_LEAD = timedelta(hours=2)       # a window action ("8–11 AM") is due this long before it starts, to air the room first
 REPEAT_HOLD = timedelta(hours=1)       # an action that left the Summary isn't sent again to that phone within this
@@ -15,8 +16,8 @@ OFFLINE_PREFIX = "offline:"            # the key of an Offline send: "offline:in
 OFFLINE_ITEM = "offline"               # the id a phone mutes to stop Offline alerts
 MONITOR_NAMES = {"indoor": "Indoor monitor", "outdoor": "Outdoor monitor"}
 AIRING_OK = {"when CO₂ is high": "to lower CO₂", "to dry the room": "to dry the room"}   # summary.AIRING_WHEN -> the pollen alert's words
-ALERT_NAMES = {"co2": "CO₂", "rh": "humidity", "pm": "PM2.5"}   # what an Offline alert says is paused, per item id
-NEEDS_MONITOR = {"co2": "indoor", "rh": "indoor", "pm": "outdoor"}   # the own monitor each item's reading comes from; pollen needs none
+ALERT_NAMES = {"co2": "CO₂", "rh": "humidity", "pm": "PM2.5"}
+NEEDS_MONITOR = {"co2": "indoor", "rh": "indoor", "pm": "outdoor", 'indoor_temp': 'indoor', 'indoor_pm': 'indoor'}
 REARM_CO2 = 100                        # ppm under the CO₂ limit the room must reach before a CO₂ action is sent again
 REARM_RH = 2                           # humidity points inside the limit (under damp, over dry) before a humidity action is sent again
 REARMED = ("co2", "rh", "rh:dry")      # the action keys that wait for the reading to be clearly better before they are sent again
@@ -64,14 +65,15 @@ def clearly_better(key, readings):
     limit minus REARM_CO2, a damp room under its limit minus REARM_RH, a dry room over its limit plus REARM_RH. No
     reading (None, stale, Offline): False, so nothing changes."""
     value = (readings or {}).get("co2" if key == "co2" else "rh")
+    limits = (readings or {}).get('limits') or profile_rules.values(profile_rules.household_limits())
     if value is None:
         return False
     if key == "co2":
-        return value < LIMITS["co2"] - REARM_CO2
+        return value < limits["co2"] - REARM_CO2
     if key == "rh":
-        return value < LIMITS["rh_damp"] - REARM_RH
+        return value < limits["rh_damp"] - REARM_RH
     if key == "rh:dry":
-        return value > LIMITS["rh_dry"] + REARM_RH
+        return value > limits["rh_dry"] + REARM_RH
     return False
 
 
@@ -143,12 +145,15 @@ def quiet_end(t, quiet, tz):
 
 def _limit(item):
     """'over the 800 limit', 'under the 30% limit': the home's limit on the item's side."""
+    facts = item.get('facts') or {}
+    limits = profile_rules.values(profile_rules.household_limits())
     if item["id"] == "rh":
-        side, limit = ("under", LIMITS["rh_dry"]) if (item.get("facts") or {}).get("dry") else ("over", LIMITS["rh_damp"])
+        side, limit = ("under", limits["rh_dry"]) if facts.get("dry") else ("over", limits["rh_damp"])
     elif item["id"] in ("co2", "pm"):
-        side, limit = "over", LIMITS[item["id"]]
+        side, limit = "over", limits[item["id"]]
     else:
         return ""
+    limit = facts.get('limit', limit)
     return f"{side} the {limit}{'%' if item['unit'] == '%' else ''} limit"
 
 
@@ -184,7 +189,13 @@ def situation(item):
         return "Traffic exhaust outside" + (f" {when}" if "–" in when else "")
     if item["id"] == "pollen":
         kind = facts.get("pollen_type")
+        if facts.get('pollen_index') is not None and facts['pollen_index'] <= profile_rules.POLLEN_LOW_MAX:
+            return f'{str(kind).capitalize()} pollen is at your line' if kind else 'Pollen is at your line'
         return f"{str(kind).capitalize()} pollen is high today" if kind else "Pollen is high today"
+    if item['id'] == 'indoor_temp':
+        return 'Room too cold' if facts.get('state') == 'cold' else 'Room too warm'
+    if item['id'] == 'indoor_pm':
+        return 'Particles high indoors'
     return item["label"]
 
 
@@ -226,7 +237,7 @@ def also_text(item, now=None, tz=None):
 def _offline_text(down, tz):
     """(title, body) of an Offline alert for the monitors in `down` (kind -> last reading), one or both."""
     kinds = [k for k in MONITOR_NAMES if k in down]
-    paused = [ALERT_NAMES[i] for i, k in NEEDS_MONITOR.items() if k in kinds]
+    paused = [ALERT_NAMES[i] for i, k in NEEDS_MONITOR.items() if k in kinds and i in ALERT_NAMES]
     names = (", ".join(paused[:-1]) + " and " if len(paused) > 1 else "") + paused[-1]
     if len(kinds) == 1:
         since = clock(down[kinds[0]].astimezone(tz))

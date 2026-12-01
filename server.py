@@ -33,7 +33,7 @@ import token_setup
 import upstream
 from alert_rules import OFFLINE_AFTER, QUIET_DEFAULT
 import summary as summary_rules
-from config import (parse_dotenv, APPLIANCES, DEFAULT_LIMITS, ROAD_FOUND, ConfigError, add_key, backup_config, config_path, env_key,
+from config import (parse_dotenv, ROAD_FOUND, ConfigError, add_key, backup_config, config_path, env_key,
                     load_config, public_view, monitors as config_monitors, real_value, replace_text, route_path,
                     set_monitor_keys, set_road_on, write_env_key)
 
@@ -111,7 +111,7 @@ def use_config(cfg):
     tests run it again with another config. With None (no config) there is no home: Task 10 decides what happens then.
     The config rounds the home to ~1 km on purpose (public repo): weather, pollen, smoke and the 15 km radius don't
     need more. tzdata (requirements.txt) gives every host the timezone database."""
-    global CFG, APP_VIEW, HOME_LAT, HOME_LON, HOME_TZ, ROAD, RUSH_WINDOWS, LIMITS, PM_FINE, PM_HIGH, CO2_OPEN, RH_LOW, RH_DAMP
+    global CFG, APP_VIEW, HOME_LAT, HOME_LON, HOME_TZ, ROAD, RUSH_WINDOWS
     CFG = cfg
     APP_VIEW = public_view(cfg) if cfg else {}   # what the page gets as window.APP
     if cfg:
@@ -121,17 +121,6 @@ def use_config(cfg):
     HOME_TZ = ZoneInfo(place.timezone) if place else None
     ROAD = cfg.road if cfg else None
     RUSH_WINDOWS = list(ROAD.rush) if ROAD else []   # [start, end) hours, and the rush's name
-    # the TOML reads every limit as a float; whole numbers stay whole so the page says "800", not "800.0"
-    LIMITS = {k: int(v) if float(v).is_integer() else v for k, v in (cfg.limits if cfg else DEFAULT_LIMITS).items()}
-    PM_FINE, PM_HIGH, CO2_OPEN = LIMITS["pm"], LIMITS["pm_high"], LIMITS["co2"]
-    RH_LOW, RH_DAMP = LIMITS["rh_dry"], LIMITS["rh_damp"]
-    summary_rules.LIMITS.update(LIMITS)
-    summary_rules.APPLIANCES.clear()
-    summary_rules.APPLIANCES.update(cfg.appliances if cfg else APPLIANCES)
-    phrases.LIMIT_FACTS.update(phrases.PLACE_DEFAULTS)   # a config without a monitor doesn't keep the last one's name
-    phrases.LIMIT_FACTS.update(co2_limit=LIMITS["co2"], rh_damp=LIMITS["rh_damp"], rh_dry=LIMITS["rh_dry"],
-                               rh_stop=LIMITS["rh_stop"], pm_limit=LIMITS["pm"], pm_high=LIMITS["pm_high"],
-                               **({k: v for k, v in (("indoor", place.indoor), ("outdoor", place.outdoor)) if v} if place else {}))
 
 
 def startup_config(env=os.environ, root=None):
@@ -873,7 +862,11 @@ def save_onboarding_settings(data, transform, progress):
             result = config_mod.edit(ONBOARDING_PATH, data.get('revision'), transform)
         except config_mod.RevisionConflict:
             return onboarding_reply('Settings changed. Reload to review the saved choices before saving again.', 409)
-        except (OSError, UnicodeError, ConfigError, ValueError):
+        except ConfigError as error:
+            if 'limits' in str(error) and 'rh_' in str(error):
+                return onboarding_reply('These profiles conflict with your saved humidity limits. Ask your agent to adjust those limits, then try again. Your settings are kept.', 400)
+            return onboarding_reply("Couldn't save these settings. Check the choices and try again.", 400)
+        except (OSError, UnicodeError, ValueError):
             return onboarding_reply("Couldn't save these settings. Check the choices and try again.", 400)
         try:
             use_config(replace_config(result.config, source=previous_cfg.source))

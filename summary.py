@@ -9,12 +9,14 @@ from datetime import datetime, timedelta
 
 import phrases
 import road_timing
-from config import APPLIANCES as _APPLIANCES, DEFAULT_LIMITS, bearing_in
+from config import APPLIANCES as _APPLIANCES, bearing_in
+import profile_rules
+import indoor_rules
 from roads import SECTORS
 
-LIMITS = dict(DEFAULT_LIMITS)   # the server fills these from the config at import
-APPLIANCES = set(_APPLIANCES)   # what dries a damp room here ([home] appliances); the server fills it from the config
 OUTLOOK_HOURS = 8                  # hours of PM2.5 forecast the items and the runner look ahead
+RUN_SMOOTH_HOURS = 3               # hours of measured outdoor PM2.5 used for the Runner's current state
+RUN_MIN_READINGS = 2               # observations needed before calling that mean a smoothed reading
 ANCHOR_FADE = timedelta(hours=6)   # how long a gap between the monitor and CAMS takes to fade (anchor_forecast)
 MAX_ITEMS = 3                      # items shown on the card; the rest go on the Also line
 CALIBRATION_RANGE = (0.1, 3.0)     # bounds on the monitor/CAMS factor, so a few odd hours can't zero or triple the forecast
@@ -122,8 +124,9 @@ def calibrate_forecast(cams, monitor_pts, now, min_hours=6):
     return [(t, round(v * k, 1)) for t, v in cams if v is not None and t > now], k
 
 
-def pm_outlook(pm_now, adjusted, now, hours=OUTLOOK_HOURS):
+def pm_outlook(pm_now, adjusted, now, hours=OUTLOOK_HOURS, limits=None):
     """Outdoor PM2.5 now and over the next `hours`: one view shared by the PM2.5 item and the pills."""
+    limits = limits if limits is not None else profile_rules.values(profile_rules.household_limits())
     end = now + timedelta(hours=hours)
     fc = [(t, v) for t, v in adjusted if now < t <= end]
     best_v, best_t, forecast = pm_now, None, False
@@ -131,7 +134,7 @@ def pm_outlook(pm_now, adjusted, now, hours=OUTLOOK_HOURS):
         if best_v is None or v > best_v:
             best_v, best_t, forecast = v, t, True
     stretches, start, last = [], None, None
-    over = lambda v: round(v) > LIMITS["pm"]   # as displayed: 15.3 reads "15", which isn't over 15
+    over = lambda v: round(v) > limits["pm"]   # as displayed: 15.3 reads "15", which isn't over 15
     if pm_now is not None and over(pm_now):
         start = now
     for t, v in fc:
@@ -144,60 +147,63 @@ def pm_outlook(pm_now, adjusted, now, hours=OUTLOOK_HOURS):
     if start is not None:
         stretches.append((start, (last or now) + timedelta(hours=1)))
     return {"now": pm_now, "max": best_v, "max_at": best_t, "forecast": forecast, "over": stretches,
-            "high": best_v is not None and round(best_v) > LIMITS["pm_high"], "cause": None}
+            "high": best_v is not None and round(best_v) > limits["pm_high"], "cause": None}
 
 
 def _n(v):
     return f"{round(v):,}"
 
 
-def candidates(r, outlook, pollen_today, night=None):
+def candidates(r, outlook, pollen_today, night=None, limits=None):
     """Every reading past its limit, scored by how far past it is, highest first; a measured reading beats a
     forecast one on a tie."""
+    limits = limits if limits is not None else profile_rules.values(profile_rules.household_limits())
     out = []
     co2, rh, pm_now = r.get("co2"), r.get("rh"), r.get("pm_now")
-    if co2 is not None and co2 > LIMITS["co2"]:
-        out.append({"id": "co2", "score": co2 / LIMITS["co2"], "forecast": False, "label": "CO₂ inside", "key": "in",
-                    "num": _n(co2), "unit": "ppm", "ctx": f"{round((co2 / LIMITS['co2'] - 1) * 100)}% over the {LIMITS['co2']} limit" + _night_ctx(night),
+    if co2 is not None and co2 > limits["co2"]:
+        out.append({"id": "co2", "score": co2 / limits["co2"], "forecast": False, "label": "CO₂ inside", "key": "in",
+                    "num": _n(co2), "unit": "ppm", "ctx": f"{round((co2 / limits['co2'] - 1) * 100)}% over the {limits['co2']} limit" + _night_ctx(night, limits),
                     "facts": {"co2": round(co2)}})
-    if rh is not None and rh > LIMITS["rh_damp"]:
-        out.append({"id": "rh", "score": rh / LIMITS["rh_damp"], "forecast": False, "label": "Humidity inside", "key": None,
-                    "num": _n(rh), "unit": "%", "ctx": f"{round(rh - LIMITS['rh_damp'])} points over {LIMITS['rh_damp']}",
+    if rh is not None and rh > limits["rh_damp"]:
+        out.append({"id": "rh", "score": rh / limits["rh_damp"], "forecast": False, "label": "Humidity inside", "key": None,
+                    "num": _n(rh), "unit": "%", "ctx": f"{round(rh - limits['rh_damp'])} points over {limits['rh_damp']}",
                     "facts": {"rh": round(rh), "dry": False, **({"rh_out": round(r["rh_out"])} if r.get("rh_out") is not None else {})}})
-    elif rh is not None and rh < LIMITS["rh_dry"]:
-        out.append({"id": "rh", "score": LIMITS["rh_dry"] / max(rh, 1), "forecast": False, "label": "Humidity inside", "key": None,
-                    "num": _n(rh), "unit": "%", "ctx": f"{round(LIMITS['rh_dry'] - rh)} points under {LIMITS['rh_dry']}",
+    elif rh is not None and rh < limits["rh_dry"]:
+        out.append({"id": "rh", "score": limits["rh_dry"] / max(rh, 1), "forecast": False, "label": "Humidity inside", "key": None,
+                    "num": _n(rh), "unit": "%", "ctx": f"{round(limits['rh_dry'] - rh)} points under {limits['rh_dry']}",
                     "facts": {"rh": round(rh), "dry": True, **({"rh_out": round(r["rh_out"])} if r.get("rh_out") is not None else {})}})
     m = outlook.get("max")
-    if m is not None and round(m) > LIMITS["pm"]:
+    if m is not None and round(m) > limits["pm"]:
         fc = outlook["forecast"]
         cause = outlook.get("cause")
         if fc:
             ctx = f"Peak {clock(outlook['max_at'])}" + (f", {cause}" if cause else "") + (f" · now {round(pm_now)}" if pm_now is not None else "")
         else:
-            ctx = f"{round((m / LIMITS['pm'] - 1) * 100)}% over the {LIMITS['pm']} limit"
-        out.append({"id": "pm", "score": m / LIMITS["pm"], "forecast": fc, "label": "PM2.5 outside", "key": "out",
+            ctx = f"{round((m / limits['pm'] - 1) * 100)}% over the {limits['pm']} limit"
+        out.append({"id": "pm", "score": m / limits["pm"], "forecast": fc, "label": "PM2.5 outside", "key": "out",
                     "num": _n(m), "unit": "µg/m³", "ctx": ctx,
                     "facts": {"pm": round(m), **({"pm_now": round(pm_now)} if pm_now is not None else {}),
                               **({"peak_at": clock(outlook["max_at"])} if fc else {}), **({"cause": cause} if cause else {})}})
-    if pollen_today and (pollen_today.get("index") or 0) >= LIMITS["pollen"]:
+    if pollen_today and (pollen_today.get("index") or 0) >= limits["pollen"]:
         idx, name = pollen_today["index"], pollen_today.get("name") or "Pollen"
-        out.append({"id": "pollen", "score": idx / LIMITS["pollen"], "forecast": False, "label": "Pollen today", "key": None,
+        out.append({"id": "pollen", "score": idx / limits["pollen"], "forecast": False, "label": "Pollen today", "key": None,
                     "num": str(idx), "unit": "of 5", "ctx": f"{name} pollen, high today",
                     "facts": {"pollen_index": idx, "pollen_type": name.lower()}})
     out.sort(key=lambda c: (-round(c["score"], 9), c["forecast"]))
     return out
 
 
-def _night_ctx(night):
+def _night_ctx(night, limits=None):
+    limits = limits if limits is not None else profile_rules.values(profile_rules.household_limits())
     if not night or not night["stale"]:
         return ""
-    return f" · over {LIMITS['co2']} all last night" if night["share"] >= NIGHT_ALL else f" · over {LIMITS['co2']} most of last night"
+    return f" · over {limits['co2']} all last night" if night["share"] >= NIGHT_ALL else f" · over {limits['co2']} most of last night"
 
 
-def last_night(co2_pts, now):
+def last_night(co2_pts, now, limits=None):
     """Last night's CO2, 10 PM to 7 AM: {peak, share over 800, stale (over 800 at least half the night)}.
     Only from 7 AM to 10 PM: before 7 the night isn't over, after 10 a new one has started and the reading now counts."""
+    limits = limits if limits is not None else profile_rules.values(profile_rules.household_limits())
     if not NIGHT[1] <= now.hour < NIGHT[0]:
         return None
     end = now.replace(hour=NIGHT[1], minute=0, second=0, microsecond=0)
@@ -205,7 +211,7 @@ def last_night(co2_pts, now):
     vals = [v for t, v in co2_pts if v is not None and start <= t < end]
     if not vals:
         return None
-    share = sum(v > LIMITS["co2"] for v in vals) / len(vals)
+    share = sum(v > limits["co2"] for v in vals) / len(vals)
     return {"peak": round(max(vals)), "share": round(share, 2), "stale": share >= NIGHT_STALE}
 
 
@@ -248,12 +254,14 @@ def _first_over(outlook, now):
 AC_DRY = "Run the AC’s dry mode"   # the damp-room action when the AC is the only appliance
 
 
-def action(item, r, outlook, rush, now, estimate=False, hourly=()):
+def action(item, r, outlook, rush, now, estimate=False, hourly=(), limits=None, appliances=None):
     """What to do for one item, with its time: text, when, and when_end (ISO, the moment `when` goes stale).
     `estimate`: the outdoor PM2.5 has no reading now (an indoor-only home on the area or the model). Airing before the
     dirty stretch then reads "now, before 8 AM" ("now, before the 8 AM rush" when it starts in a rush with the wind
     toward home), so it doesn't read as a clash with "Keep windows shut · 8–11 AM".
     `hourly`: weather rows with forecast dew points, to time airing a damp room with no drying appliance."""
+    limits = limits if limits is not None else profile_rules.values(profile_rules.household_limits())
+    appliances = _APPLIANCES if appliances is None else appliances
     act = lambda text, when=None, end=None: {"text": text, "when": when, "when_end": end.isoformat() if end else None}
     stretch = _first_over(outlook, now)
     kind = item["id"]
@@ -269,15 +277,15 @@ def action(item, r, outlook, rush, now, estimate=False, hourly=()):
         return act("Open a window for 10 min", "now")
     if kind == "rh":
         rh = r.get("rh")
-        if rh is not None and rh > LIMITS["rh_damp"]:
+        if rh is not None and rh > limits["rh_damp"]:
             drier_now = _drier_outside(r)
             if drier_now and not stretch:
                 return act("Air the room for 10 min", "drier outside")
-            if "dehumidifier" in APPLIANCES:
-                return act("Run the dehumidifier", f"until under {LIMITS['rh_stop']}%")
-            if "ac_dry" in APPLIANCES:
-                return act(AC_DRY, f"until under {LIMITS['rh_stop']}%")
-            if not APPLIANCES and not drier_now:
+            if "dehumidifier" in appliances:
+                return act("Run the dehumidifier", f"until under {limits['rh_stop']}%")
+            if "ac_dry" in appliances:
+                return act(AC_DRY, f"until under {limits['rh_stop']}%")
+            if not appliances and not drier_now:
                 room_dew = dew_point(r.get("t_in"), rh)
                 if room_dew is not None:
                     dry_hour = next((h["t"] for h in sorted(hourly, key=lambda h: h["t"])
@@ -302,7 +310,7 @@ def action(item, r, outlook, rush, now, estimate=False, hourly=()):
     return act(None)
 
 
-AIRING = ("Open a window", "Air the room")   # the action texts that open a window for a few minutes
+AIRING = ("Open a window", "Air the room", "Air out")   # the action texts that open a window for a few minutes
 AIRING_FOR = {"co2": "for CO₂", "rh": "to dry the room"}   # what each airing is for, in the sinus profile's exception
 AIRING_WHEN = {"co2": "when CO₂ is high", "rh": "to dry the room"}   # the same, in the pollen action's reason
 SHUT = ("Keep windows shut", "Windows shut", "Keep the windows shut")   # the action texts that keep the windows shut
@@ -319,10 +327,48 @@ def with_airing(items):
     for it in items:
         if it["id"] == "pollen" and airing:
             it["facts"]["airing_when"] = AIRING_WHEN[airing["id"]]
-            it["why"] = phrases.why("pollen", it["facts"])   # pollen's reason has no home facts: rebuilt from its own
+            if it['facts'].get('pollen_index', 0) <= profile_rules.POLLEN_LOW_MAX:
+                it['why'] += ' A necessary short airing for CO₂ or humidity is the exception.'
+            else:
+                it["why"] = phrases.why("pollen", it["facts"])
+                if it['facts'].get('line_note'): it['why'] += ' ' + it['facts']['line_note']
         if it["id"] == "traffic" and airing:
             it["action"]["text"] = f"{it['action']['text']}, except a short airing {AIRING_FOR[airing['id']]}"
     return AIRING_FOR[airing["id"]] if airing else None
+
+
+def reconcile_windows(items, inside):
+    """Keep one compatible window instruction when heat, CO₂ and particles coincide."""
+    state = inside["temperature"]
+    airing = [
+        item
+        for item in items
+        if item.get("airing") or (item["action"].get("text") or "").startswith(AIRING)
+    ]
+    owner = next(
+        (item for item in airing if item["id"] == "co2"), airing[0] if airing else None
+    )
+    for item in items:
+        if item.get("airing") and item is owner:
+            item["why"] += " " + item.get("airing_text", "")
+        item.pop("airing", None)
+        item.pop("airing_text", None)
+        if state == "warm" and (item["action"].get("text") or "").startswith(
+            ("Keep windows shut", "Keep the windows shut")
+        ):
+            item["action"] = {
+                "text": "Reduce outdoor exposure while cooling the room",
+                "when": "now",
+                "when_end": None,
+            }
+            item["why"] += (
+                " Do not stay in a room that cannot be cooled; use a cooler indoor place with cleaner air."
+            )
+    if owner and state == "cold":
+        owner["action"]["text"] = "Air briefly, then close the window and warm the room"
+        owner["why"] += (
+            " Keep any airing brief, close the window and warm the room afterwards."
+        )
 
 
 def road_facts(rows):
@@ -367,67 +413,203 @@ def _reaching_at(row, at, hourly, sun):
     return road_timing.road_now(row["road"], at, h.get("wind_dir"), h.get("wind_kmh"), sunrise)["reaching"]
 
 
-def profiles_row(r, outlook, pollen_today, smoke, night, now, indoor=True):
-    """Toddler, Sinus & allergy, Runner: ok True (green), False (amber) or None (no reading), a short state, and the facts
-    phrases.pill_why turns into the (i) text. Without an indoor monitor (indoor False) the toddler can't be judged
-    (CO₂ is the toddler's reading) and the sinus profile runs on pollen alone."""
-    co2, rh = r.get("co2"), r.get("rh")
-    pol = (pollen_today or {}).get("index")
-    stretch = _first_over(outlook, now)
-
-    if not indoor:   # nothing to say about the toddler until an indoor monitor is added, outside air included
-        tod = (None, "Needs an indoor monitor")
-    elif outlook.get("high"):   # outside first: it applies even with the indoor monitor offline
-        tod = (False, "Dirty outside")
-    elif co2 is None:
-        tod = (None, "No reading")
-    elif co2 > LIMITS["co2"]:
-        tod = (False, "Stale indoors")
-    elif night and night["stale"]:
-        tod = (False, "Stale last night")   # until 10 PM: the fix is airing before bed
-    else:
-        tod = (True, "Fresh indoors")
-
-    damp = rh is not None and rh > LIMITS["rh_damp"]
-    dry = rh is not None and rh < LIMITS["rh_dry"]
-    pollen_high = pol is not None and pol >= LIMITS["pollen"]
-    if rh is None:
-        if pollen_high:
-            sin = (False, "Pollen high")
-        elif not indoor and pol is not None:   # no indoor monitor at all: pollen alone decides
-            sin = (True, "Pollen low")
+def profiles_row(
+    r,
+    outlook,
+    pollen_today,
+    smoke,
+    night,
+    now,
+    indoor=True,
+    cfg=None,
+    pm_past=(),
+    adjusted=(),
+    indoor_result=None,
+):
+    """Each person uses their own resolved lines; a child never lowers the Runner's high line."""
+    co2, rh, pol = r.get("co2"), r.get("rh"), (pollen_today or {}).get("index")
+    result = []
+    indoor_result = indoor_result or {}
+    for pid, spec in profile_rules.REGISTRY.items():
+        if (
+            cfg
+            and not cfg.profiles.get(pid)
+            or not cfg
+            and pid not in profile_rules.LEGACY_PROFILES
+        ):
+            continue
+        lines = profile_rules.person_limits(cfg, pid)
+        limits = profile_rules.values(lines)
+        facts = {
+            "co2": co2,
+            "rh": rh,
+            "pollen_index": pol,
+            "pollen_type": (pollen_today or {}).get("name"),
+            "pm_now": outlook.get("now"),
+            "smoke": bool(smoke),
+        }
+        why = None
+        if pid == "toddler":
+            if not indoor:
+                value = (None, "Needs an indoor monitor")
+            elif (
+                outlook.get("max") is not None
+                and round(outlook["max"]) > limits["pm_high"]
+            ):
+                value = (False, "Dirty outside")
+            elif co2 is None:
+                value = (None, "No reading")
+            elif co2 > limits["co2"]:
+                value = (False, "Stale indoors")
+            elif night and night["stale"]:
+                value = (False, "Stale last night")
+                facts["night_peak"] = night["peak"]
+            else:
+                value = (True, "Fresh indoors")
+        elif pid == "sinus":
+            damp, dry = (
+                rh is not None and rh > limits["rh_damp"],
+                rh is not None and rh < limits["rh_dry"],
+            )
+            pollen_high = pol is not None and pol >= limits["pollen"]
+            if damp and pollen_high:
+                value = (False, "Damp + pollen")
+            elif damp:
+                value = (False, "Too damp")
+            elif dry:
+                value = (False, "Too dry")
+            elif pollen_high:
+                value = (
+                    False,
+                    "Pollen high" if pol > profile_rules.POLLEN_LOW_MAX else f"Pollen at {limits['pollen']}",
+                )
+            elif rh is None:
+                value = (
+                    (True, "Pollen low")
+                    if not indoor and pol is not None
+                    else (None, "No reading")
+                )
+            else:
+                value = (True, "Pollen low" if pol is not None else "All fine")
+            if pollen_high and pol <= profile_rules.POLLEN_LOW_MAX:
+                why = f"Pollen is {pol} of 5, at the {spec['label']} line of {limits['pollen']}."
+                if damp:
+                    why += f" Humidity is {rh:g}%, above {limits['rh_damp']}%."
+        elif pid == "runner":
+            history = [
+                v
+                for t, v in pm_past
+                if now - timedelta(hours=RUN_SMOOTH_HOURS) <= t <= now and v is not None
+            ]
+            smoothed = sum(history) / len(history) if len(history) >= RUN_MIN_READINGS else None
+            personal = (
+                outlook
+                if cfg is None and not adjusted and not pm_past
+                else pm_outlook(
+                    smoothed if smoothed is not None else outlook.get("now"),
+                    adjusted,
+                    now,
+                    limits=limits,
+                )
+            )
+            stretch = _first_over(personal, now)
+            current = smoothed if smoothed is not None else personal.get("now")
+            if (
+                current is not None
+                and current > limits["pm_high"]
+                or current is None
+                and personal.get("high")
+            ):
+                value = (False, "Skip for now")
+                limit = limits["pm_high"]
+            elif current is not None and current > limits["pm"]:
+                value = (False, "Go easy")
+                limit = limits["pm"]
+            elif stretch:
+                value = (False, f"Avoid {fmt_range(*stretch)}")
+                limit = limits["pm"]
+            elif personal.get("max") is None:
+                value = (None, "No reading")
+                limit = limits["pm"]
+            else:
+                value = (True, "Clean air")
+                limit = limits["pm"]
+            if value[1] in ("Go easy", "Skip for now"):
+                clear_at = next(
+                    (
+                        t
+                        for t, v in adjusted
+                        if now < t <= now + timedelta(hours=OUTLOOK_HOURS)
+                        and v is not None
+                        and v <= limit
+                    ),
+                    None,
+                )
+                if clear_at:
+                    facts["until"] = until(clear_at)
+            if smoothed is not None:
+                facts["pm_smoothed"] = round(smoothed, 1)
+                why = f"Outdoor PM2.5 averaged {smoothed:.1f} µg/m³ over the last 3 hours. The run limits are {limits['pm']:g} and {limits['pm_high']:g}."
+                if facts.get("until"):
+                    why += " Forecast: " + facts["until"] + "."
+            elif value[1] in ("Go easy", "Skip for now"):
+                why = f"Outdoor PM2.5 is above {limit:g} µg/m³."
+            elif value[1].startswith("Avoid"):
+                why = f"Outdoor PM2.5 is forecast above {limits['pm']:g} µg/m³ in those hours."
+        elif pid == "asthma":
+            pm_inside = indoor_result.get("pm")
+            outside = outlook.get("now")
+            if outside is not None and outside > limits["pm"]:
+                value = (False, f"Over {limits['pm']:g} outside")
+                why = f"Outdoor PM2.5 is {outside:g} µg/m³, over the {limits['pm']:g} line."
+            elif rh is not None and rh > limits["rh_damp"]:
+                value = (False, "Above ideal inside")
+                why = f"Humidity is {rh:g}%, above the {limits['rh_damp']:g}% line."
+            elif pm_inside is not None and pm_inside > limits["pm"]:
+                value = (False, "Particles high indoors")
+                why = f"Indoor PM2.5 is {pm_inside:g} µg/m³, over the {limits['pm']:g} line."
+            elif pm_inside is None:
+                value = (None, "No current indoor particle reading")
+                why = "A current indoor particle reading is needed."
+            elif outside is None or rh is None:
+                value = (None, "No current reading")
+                why = "Outdoor particles and indoor humidity are needed for this state."
+            else:
+                value = (True, "Clear for now")
+                why = "The available particle and humidity readings are within their lines."
         else:
-            sin = (None, "No reading")
-    elif damp and pollen_high:
-        sin = (False, "Damp + pollen")
-    elif damp:
-        sin = (False, "Too damp")
-    elif dry:
-        sin = (False, "Too dry")
-    elif pollen_high:
-        sin = (False, "Pollen high")
-    else:
-        sin = (True, "Pollen low" if pol is not None else "All fine")
-
-    if outlook.get("now") is None and outlook.get("max") is None:
-        run = (None, "No reading")
-    elif outlook.get("high"):
-        run = (False, "Skip today")
-    elif stretch and stretch[0] <= now:
-        run = (False, f"Run after {clock(stretch[1])}")   # the action, with the time the dirty stretch ends
-    elif stretch:
-        run = (False, f"Avoid {fmt_range(*stretch)}")
-    else:
-        # no "till 4 PM" from the rush wind or rain: in a week of replay the rush didn't raise PM2.5 at the monitor
-        run = (True, "Clean air")
-
-    def profile(pid, name, v, facts):
-        return {"id": pid, "name": name, "ok": v[0], "state": v[1], "facts": facts}
-    return [
-        profile("toddler", "Toddler", tod, {"co2": co2, **({"night_peak": night["peak"]} if night and night["stale"] else {})}),
-        profile("sinus", "Sinus & allergy", sin, {"rh": rh, "pollen_index": pol, "pollen_type": (pollen_today or {}).get("name")}),
-        profile("runner", "Runner", run, {"pm_now": outlook.get("now"), "smoke": bool(smoke)}),
-    ]
+            temp = indoor_result.get("temp")
+            state = indoor_result.get("temperature")
+            value = (
+                (None, "No current indoor temperature")
+                if temp is None
+                else (False, "Room too " + state)
+                if state
+                else (True, "No temperature warning")
+            )
+            why = (
+                "A current indoor temperature reading is needed."
+                if temp is None
+                else f"The indoor monitor reads {indoor_rules.temperature_text(temp, cfg)}. Room limits: {indoor_rules.temperature_text(limits['room_temp_min'], cfg)} to {indoor_rules.temperature_text(limits['room_temp_max'], cfg)}."
+            )
+        keys = {
+            "toddler": ("co2", "night_peak"),
+            "sinus": ("rh", "pollen_index", "pollen_type"),
+            "runner": ("pm_now", "smoke", "pm_smoothed", "until"),
+        }.get(pid, tuple(facts))
+        facts = {key: facts[key] for key in keys if key in facts}
+        result.append(
+            {
+                "id": pid,
+                "name": spec["label"],
+                "ok": value[0],
+                "state": value[1],
+                "facts": facts,
+                "limits": lines,
+                **({"why": why} if why is not None else {}),
+            }
+        )
+    return result
 
 
 # ── The day chart's data, and the whole card ──
@@ -445,11 +627,12 @@ def _iso(t):
     return t.isoformat()
 
 
-def timeline(now, co2_pts, rh_pts, pm_past, pm_fc_adj, hourly, sun, show_rh, pm_past_model=False):
+def timeline(now, co2_pts, rh_pts, pm_past, pm_fc_adj, hourly, sun, show_rh, pm_past_model=False, limits=None):
     """Everything the chart draws, with ISO times: measured CO₂ (and humidity when it's a damp item), PM2.5 measured
     and forecast, the 3-hourly temperature and rain row, strong-sun stretches, sunrise/sunset and night.
     pm_past_model: the past PM2.5 is the model's hours, not a monitor's (a public monitor without history), and the
     series says so ("source": "model")."""
+    limits = limits if limits is not None else profile_rules.values(profile_rules.household_limits())
     t0 = _floor_hour(now - CHART_BEFORE)
     t1 = t0 + CHART_SPAN
     win = lambda ps, a, b: [[_iso(t), round(v, 1)] for t, v in ps if v is not None and a <= t <= b]
@@ -499,7 +682,7 @@ def timeline(now, co2_pts, rh_pts, pm_past, pm_fc_adj, hourly, sun, show_rh, pm_
                    **({"source": "model"} if pm_past_model else {})},
             "hours": hours, "uv": uv,
             "sun": [{"t": _iso(e["t"]), "kind": e["kind"]} for e in events if t0 <= e["t"] <= t1],
-            "night": night, "limits": {"co2": LIMITS["co2"], "pm": LIMITS["pm"], "rh": LIMITS["rh_damp"]}}
+            "night": night, "limits": {"co2": limits["co2"], "pm": limits["pm"], "rh": limits["rh_damp"]}}
 
 
 def _since(pts, limit, now):
@@ -521,7 +704,7 @@ def _since(pts, limit, now):
 
 def build_summary(r, cams, hourly, co2_pts, rh_pts, pm_past, smoke, pollen_today, pollen_tomorrow, rush, sun, now, road=None,
                   pm_past_model=False, monitor_label=None, area_factor=None, source=None, indoor=True, roads=(),
-                  roads_until=None, wind_now=None):
+                  roads_until=None, wind_now=None, cfg=None, indoor_observation=None, outdoor_observation=None):
     """The whole card from the rules: items with actions and explanations, the Also line, the profiles row, the chart.
     `road` is the road's name (None without one); `rush` its rush windows from rush_windows(). With pm_past_model,
     pm_past is the model's past hours: the chart draws it, but it can't calibrate the model against itself.
@@ -537,6 +720,9 @@ def build_summary(r, cams, hourly, co2_pts, rh_pts, pm_past, smoke, pollen_today
     one the flags read. A reaching road makes the traffic action,
     unless a PM2.5 or pollen action already keeps the windows shut: that action then lists the roads in its facts.
     A road without a hand-set `rush` names the PM2.5 outlook's cause ("the BQE's traffic") when it reaches at the peak."""
+    lines = profile_rules.household_limits(cfg)
+    limits = profile_rules.values(lines)
+    appliances = cfg.appliances if cfg else _APPLIANCES
     if not indoor:
         r, co2_pts, rh_pts = {**r, "co2": None, "rh": None, "t_in": None}, [], []
     cams_now = next((v for t, v in cams if _floor_hour(t) == _floor_hour(now) and v is not None), None)
@@ -550,8 +736,8 @@ def build_summary(r, cams, hourly, co2_pts, rh_pts, pm_past, smoke, pollen_today
     if adjusted is None:   # not enough history to calibrate: anchor to the reading now, fading over 6 hours
         adjusted, anchored = anchor_forecast([(t, v) for t, v in cams if t >= _floor_hour(now)], r.get("pm_now"), cams_now)
         fit = "anchored" if anchored else None
-    outlook = pm_outlook(r.get("pm_now"), adjusted, now)
-    if outlook["max"] is not None and round(outlook["max"]) > LIMITS["pm"]:
+    outlook = pm_outlook(r.get("pm_now"), adjusted, now, limits=limits)
+    if outlook["max"] is not None and round(outlook["max"]) > limits["pm"]:
         at_t = outlook["max_at"] or now
         if smoke:
             outlook["cause"] = "smoke"
@@ -562,14 +748,31 @@ def build_summary(r, cams, hourly, co2_pts, rh_pts, pm_past, smoke, pollen_today
                         and _reaching_at(row, outlook["max_at"], hourly, sun)), None)
             if hit:
                 outlook["cause"] = f"{hit.name}’s traffic"
-    night = last_night(co2_pts, now)
+    night = last_night(co2_pts, now, limits=limits)
 
-    pollen_ok = pollen_today if pollen_today and (pollen_today.get("index") or 0) >= LIMITS["pollen"] else None
-    cands = candidates(r, outlook, pollen_ok, night)
+    pollen_ok = pollen_today if pollen_today and (pollen_today.get("index") or 0) >= limits["pollen"] else None
+    cands = candidates(r, outlook, pollen_ok, night, limits=limits)
     extra = []
-    if pollen_tomorrow and (pollen_tomorrow.get("index") or 0) >= LIMITS["pollen"] and not pollen_ok:
-        extra.append(f"pollen high tomorrow ({(pollen_tomorrow.get('name') or 'pollen').lower()}), keep windows shut overnight")
+    if pollen_tomorrow and (pollen_tomorrow.get("index") or 0) >= limits["pollen"] and not pollen_ok:
+        level = 'at your line' if pollen_tomorrow['index'] <= profile_rules.POLLEN_LOW_MAX else 'high'
+        extra.append(f"pollen {level} tomorrow ({(pollen_tomorrow.get('name') or 'pollen').lower()}), keep windows shut overnight")
+    veto = ('smoke' if smoke else 'pollen' if pollen_ok else 'particles' if r.get('pm_now') is not None and r['pm_now'] > limits['pm'] else
+            'rain' if any(h.get('mm', 0) and _floor_hour(h['t']) == _floor_hour(now) for h in hourly) else
+            'traffic' if any(row['reaching'] for row in roads) else None)
+    inside = indoor_rules.evaluate(cfg, indoor_observation, outdoor_observation, now, window_veto=veto)
+    new_items = inside['items']
+    # A temperature warning remains visible within the existing three-action card.
+    cands.extend(new_items)
+    cands.sort(key=lambda item: (item['id'] != 'indoor_temp', -round(item['score'], 9), item['forecast']))
     items, also = select(cands, extra)
+    thermal_item = next((item for item in items if item['id'] == 'indoor_temp'), None)
+    if thermal_item and r.get('co2') is not None and r['co2'] > limits['co2']:
+        thermal_item['facts']['co2'] = r['co2']
+        thermal_item['why'] += f" CO₂ is {r['co2']:g} ppm, also above the {limits['co2']:g} line."
+        if not any(item['id'] == 'co2' for item in items):
+            ventilation = action({'id': 'co2'}, r, outlook, rush, now, limits=limits, appliances=appliances)
+            timing = ventilation['when'] or 'when needed'
+            thermal_item['why'] += f" Air briefly {timing}, then close the window and {'warm' if inside['temperature'] == 'cold' else 'cool'} the room."
 
     estimate = source is not None and r.get("pm_now") is None   # no outdoor PM2.5 reading now: the area or the model
     # where the outdoor PM2.5 comes from, for its item's sentences (phrases.py words them)
@@ -578,12 +781,22 @@ def build_summary(r, cams, hourly, co2_pts, rh_pts, pm_past, smoke, pollen_today
     wind_at = lambda t: next((h.get("wind_dir") for h in hourly if t is not None and _floor_hour(h["t"]) == _floor_hour(t)), None)
     for it in items:
         # whose profile the item is: its chip on the card names that profile and opens its sentence after the item's
-        it["profile"] = {"co2": "toddler", "rh": "sinus", "pollen": "sinus"}.get(it["id"], "toddler" if outlook.get("high") and indoor else "runner")
-        it["action"] = action(it, r, outlook, rush, now, estimate=estimate, hourly=hourly)
+        line_key = {'co2': 'co2', 'rh': 'rh_dry' if it['facts'].get('dry') else 'rh_damp', 'pollen': 'pollen',
+                    'indoor_temp': 'room_temp_min' if inside['temperature'] == 'cold' else 'room_temp_max',
+                    'indoor_pm': 'pm'}.get(it['id'], 'pm_high' if outlook.get('high') else 'pm')
+        owner = lines[line_key]['source']
+        it['limit_source'] = owner
+        it['profile'] = owner.split(':')[1] if owner.startswith('profile:') else 'household' if owner == 'household' else {'co2':'toddler','rh':'sinus','pollen':'sinus','indoor_temp':'over65','indoor_pm':'asthma'}.get(it['id'], 'toddler' if outlook.get('high') and indoor else 'runner')
+        if it['id'] in ('indoor_pm', 'indoor_temp'):
+            it['why'] += ' ' + profile_rules.line_note(line_key, lines)
+            continue
+        it["action"] = action(it, r, outlook, rush, now, estimate=estimate, hourly=hourly, limits=limits, appliances=appliances)
+        if it['id'] == 'co2' and outlook.get('high') and lines['pm_high']['source'] == 'profile:toddler':
+            it['action']['text'] = 'Air out'
         f = dict(it["facts"])
         when = it["action"]["when"] or ""
         if it["id"] == "co2":
-            f["since"] = _since(co2_pts, LIMITS["co2"], now)
+            f["since"] = _since(co2_pts, limits["co2"], now)
             if when.startswith("now, before "):   # an estimate's stretch ahead: rush fumes only when the action says so
                 at = when[len("now, before "):]
                 f["rush_start" if at.startswith("the ") else "dirty_at"] = at.removeprefix("the ").removesuffix(" rush")
@@ -603,13 +816,24 @@ def build_summary(r, cams, hourly, co2_pts, rh_pts, pm_past, smoke, pollen_today
             if f["drier_out"] and not it["action"]["text"].startswith("Air"):
                 f["drier_out"] = None   # drier outside, but the air there is dirty soon: say nothing about airing
             # the AC as a second option, unless it is the action; "stop at" only when something is running
-            home = {"ac_too": "ac_dry" in APPLIANCES and it["action"]["text"] != AC_DRY, "appliance": bool(APPLIANCES),
-                    "no_appliance": not APPLIANCES and it["action"]["text"] == "Keep the windows shut"}
+            home = {"ac_too": "ac_dry" in appliances and it["action"]["text"] != AC_DRY, "appliance": bool(appliances),
+                    "no_appliance": not appliances and it["action"]["text"] == "Keep the windows shut"}
         if it["id"] == "pm":
             f.update(wind_dir=wind_at(outlook["max_at"] or now), smoke=bool(smoke))
             # how the forecast was fitted, and to which monitor: its timing sentence says so
             home = {"forecast_fit": fit, **({"monitor_label": monitor_label} if monitor_label else {}), **source_facts}
-        it["why"] = phrases.why(it["id"], {**f, **home})
+        f['limit'] = limits[line_key]
+        if it['id'] == 'pm' and limits['pm'] != lines['pm']['default']:
+            home['pm_effect'] = f"Fine particles reach deep into the lungs. Home Air compares current and hourly readings with this home's {limits['pm']:g} µg/m³ line."
+        if it['id'] == 'rh' and not f.get('dry') and limits['rh_damp'] != lines['rh_damp']['default']:
+            home['rh_effect'] = f"Indoor humidity is above this home's {limits['rh_damp']:g}% line."
+        it["why"] = phrases.why(it["id"], {**phrases.limit_facts(limits, cfg.place if cfg else None), **f, **home})
+        note = profile_rules.line_note(line_key, lines)
+        f['line_note'] = note
+        if note: it['why'] += ' ' + note
+        if it['id'] == 'pollen' and it['facts']['pollen_index'] <= profile_rules.POLLEN_LOW_MAX:
+            it['ctx'] = f"{it['facts']['pollen_type'].capitalize()} pollen, at your line"
+            it['why'] = f"Pollen is {it['facts']['pollen_index']} of 5, at the {limits['pollen']:g} line. Keep windows shut except for necessary brief airing. " + note
         it["facts"] = f
     reaching = [row for row in roads if row["reaching"]]
     shut = next((it for it in items if it["id"] in SHUT_ITEMS and (it["action"]["text"] or "").startswith(SHUT)), None)
@@ -621,18 +845,34 @@ def build_summary(r, cams, hourly, co2_pts, rh_pts, pm_past, smoke, pollen_today
         items.append(t)
     airing_for = with_airing(items)
 
-    profiles = profiles_row(r, outlook, pollen_today, smoke, night, now, indoor)
+    reconcile_windows(items, inside)
+
+    profiles = profiles_row(r, outlook, pollen_today, smoke, night, now, indoor, cfg, () if pm_past_model else pm_past, adjusted, inside)
     # the appliances pick the damp-room words, and the home's monitors the words for a missing one; like `home` above,
     # not kept as facts
-    words = {**{a: True for a in APPLIANCES}, **({"source_kind": source["kind"]} if source else {}),
+    words = {**{a: True for a in appliances}, **({"source_kind": source["kind"]} if source else {}),
              **({} if indoor else {"no_indoor": True}), **({"airing_for": airing_for} if airing_for else {})}
     for n in profiles:
-        n["why"] = phrases.pill_why(n["id"], {**n["facts"], **words}, n["ok"], n["state"])
+        if 'why' not in n:
+            personal = profile_rules.values(n['limits'])
+            n["why"] = phrases.pill_why(n["id"], {**phrases.limit_facts(personal, cfg.place if cfg else None), **n["facts"], **words}, n["ok"], n["state"])
+        note = profile_rules.override_note(cfg, n['id'])
+        if not note:
+            key = {'toddler': 'pm_high' if n['state'] == 'Dirty outside' else 'co2', 'sinus': 'pollen',
+                   'runner': 'pm', 'asthma': 'rh_damp' if n['state'] == 'Above ideal inside' else 'pm'}.get(n['id'])
+            if key: note = profile_rules.line_note(key, n['limits'])
+        if note: n['why'] += ' ' + note
     show_rh = any(i["id"] == "rh" and not i["facts"].get("dry") for i in items)
-    tl = timeline(now, co2_pts, rh_pts, pm_past, adjusted, hourly, sun, show_rh, pm_past_model)
+    tl = timeline(now, co2_pts, rh_pts, pm_past, adjusted, hourly, sun, show_rh, pm_past_model, limits=limits)
     t0 = datetime.fromisoformat(tl["t0"])
+    expires = now + indoor_rules.RULE_READING_MAX_AGE
+    for row in (indoor_observation, outdoor_observation):
+        if indoor_rules.fresh(row, now):
+            expires = min(expires, datetime.fromisoformat(row['at'].replace('Z', '+00:00')) + indoor_rules.RULE_READING_MAX_AGE)
     return {"label": "Tonight" if t0.hour >= TONIGHT_FROM else "Today", "clock": clock(now), "items": items, "also": also,
-            "profiles": profiles, "all_clear": not items, "timeline": tl}
+            "profiles": profiles, "all_clear": not items and not inside['incomplete'], "timeline": tl,
+            "incomplete": inside['incomplete'], "limits": lines, 'valid_until': expires.isoformat(),
+            'settings': {'profiles': dict(cfg.profiles) if cfg else {}, 'limits': limits, 'stove': cfg.stove if cfg else None}}
 
 
 

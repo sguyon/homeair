@@ -321,14 +321,14 @@ def test_two_monitor_home_has_no_source(client, monkeypatch):
     monkeypatch.setattr(sources, "_cache", {})
     monkeypatch.setattr(sources, "api_get", lambda path, params=None: own)
     assert sources.outdoor_source() is None
-    assert client.get("/api/current").get_json() == own
+    assert client.get("/api/current").get_json() == [{**row, "via": "cloud"} for row in own]
     assert "outdoor_source" not in read(client)
 
 
 def test_a_dropped_monitor_name_does_not_stay(home):
     import phrases
     use(PINNED)
-    assert phrases.LIMIT_FACTS["outdoor"] == phrases.PLACE_DEFAULTS["outdoor"]
+    assert phrases.limit_facts()["outdoor"] == phrases.PLACE_DEFAULTS["outdoor"]
 
 
 # ── check_config.py: the chosen source, and --suggest ──
@@ -498,7 +498,7 @@ def test_outdoor_only_current_drops_the_tokens_indoor_rows(client, monkeypatch):
         monkeypatch.setattr(server, "MODE", "live")
         monkeypatch.setattr(sources, "_cache", {})
         monkeypatch.setattr(sources, "api_get", lambda path, params=None: [dict(r) for r in TOKEN_SEES])
-        assert client.get("/api/current").get_json() == [TOKEN_SEES[1]]
+        assert client.get("/api/current").get_json() == [{**TOKEN_SEES[1], "via": "cloud"}]
     finally:
         server.use_config(before)
 
@@ -519,7 +519,7 @@ def test_two_monitor_home_keeps_every_row(client, monkeypatch):
     monkeypatch.setattr(server, "MODE", "live")
     monkeypatch.setattr(sources, "_cache", {})
     monkeypatch.setattr(sources, "api_get", lambda path, params=None: [dict(r) for r in TOKEN_SEES])
-    assert client.get("/api/current").get_json() == TOKEN_SEES
+    assert client.get("/api/current").get_json() == [{**row, "via": "cloud"} for row in TOKEN_SEES]
 
 
 def test_suggest_before_a_source_is_chosen_is_not_a_problem(tmp_path, capsys, monkeypatch):

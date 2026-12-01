@@ -91,7 +91,8 @@ def test_closed_home_pill_has_no_profile_icons(client):
     assert 'id="vsum-hw"' in pill
     assert '<span class="vh" data-app="profiles-label"></span>' in pill
     menu = re.search(r'<div class="view profiles">(.*?)</div>', html, re.S).group(1)
-    assert re.findall(r'class="chip" data-profile="(\w+)"', menu) == ["toddler", "sinus", "runner"]
+    assert menu.strip() == ''   # the menu reads the same ordered registry as setup
+    assert '"profile_choices"' in html
 
 
 def test_profile_icons_live_in_the_summary_header_strip(client):

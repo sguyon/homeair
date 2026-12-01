@@ -21,7 +21,7 @@ def test_weather_asks_for_sun_times_and_past_hours(monkeypatch):
 
 def test_payload_has_summary(client):
     s = client.post("/api/analyze", json={"format": "read", **SAMPLE_PAYLOAD}).get_json()["summary"]
-    assert set(s) == {"label", "clock", "items", "also", "profiles", "all_clear", "timeline"} and len(s["profiles"]) == 3
+    assert set(s) == {"label", "clock", "items", "also", "profiles", "all_clear", "timeline", "incomplete", "limits", "settings", "valid_until"} and len(s["profiles"]) == 3
     assert [i["id"] for i in s["items"]][:2] == ["co2", "rh"]
 
 

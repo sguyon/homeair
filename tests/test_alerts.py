@@ -19,7 +19,7 @@ CO2 = {"id": "co2", "label": "CO₂ inside", "num": "1,240", "unit": "ppm", "ctx
        "action": {"text": "Open a window for 10 min", "when": "now", "when_end": None}}
 
 
-@pytest.mark.parametrize("moment", sorted(MOMENTS))
+@pytest.mark.parametrize("moment", [*sorted(MOMENTS), 'asthma', 'warm', 'cold', 'indoor-particles'])
 def test_page_and_alert_path_agree(c, moment):
     """The alerts are built from the same Summary the page shows: same ids, action texts and times."""
     def fetch(path, body=None):

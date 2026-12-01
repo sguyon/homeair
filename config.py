@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import tomllib
 from collections import namedtuple
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping
@@ -22,13 +22,15 @@ ROOT = Path(__file__).resolve().parent   # the app's folder: config.toml, demo/ 
 ENV_FILE_MODE = 0o600
 
 # the profiles the page knows ([profiles]); a new one is code (SETUP.md, "Adding a profile")
-PROFILES = ("toddler", "sinus", "runner")
+import profile_rules
+PROFILES = tuple(profile_rules.REGISTRY)
 # [profiles]' old name (v0.1 configs): still read when [profiles] is absent; [profiles] wins when both are there
 OLD_PROFILES_TABLE = "needs"
 # the keys [limits] may set
-LIMITS = ("co2", "pm", "pm_high", "rh_dry", "rh_good", "rh_damp", "rh_stop", "pollen")
+LIMITS = ("co2", "pm", "pm_high", "rh_dry", "rh_good", "rh_damp", "rh_stop", "pollen", "room_temp_min", "room_temp_max")
 # the household's thresholds, [limits] in config.toml; config.example.toml says what each one means
-DEFAULT_LIMITS = {"co2": 800, "pm": 15, "pm_high": 35, "rh_dry": 30, "rh_good": 50, "rh_damp": 60, "rh_stop": 55, "pollen": 3}
+DEFAULT_LIMITS = {"co2": 800, "pm": 15, "pm_high": 35, "rh_dry": 30, "rh_good": 50, "rh_damp": 60, "rh_stop": 55, "pollen": 3,
+                  "room_temp_min": 18, "room_temp_max": 26}
 SOURCES = ("smoke", "pollen", "nearby")   # outside sources [sources] can turn off
 # what [home] appliances may list: the damp-room action runs the first one the home has.
 APPLIANCES = ("dehumidifier", "ac_dry")
@@ -519,6 +521,9 @@ class Config:
     outdoor_from: int | str | None = None   # without an outdoor monitor: a public monitor's id on AirGradient's map, "area" or "model"
     temp_unit: str = DEFAULT_TEMP_UNIT
     roads: tuple[RoadEntry, ...] = ()   # the hand-set [road] first, then [[roads]] in file order
+    limit_overrides: dict[str, float] = field(default_factory=dict)
+    default_limit_keys: tuple[str, ...] = ()
+    stove: str | None = None
 
 
 def _clean(text: str) -> str:
@@ -662,6 +667,8 @@ def limit_order_problems(limits: Mapping[str, float]) -> list[str]:
         out.append("limits must follow rh_dry < rh_good <= rh_damp (dry, then the top of the comfortable band, then damp)")
     if not lim("pm") < lim("pm_high"):
         out.append("limits.pm must be below limits.pm_high")
+    if not lim('room_temp_min') < lim('room_temp_max'):
+        out.append('limits.room_temp_min must be below limits.room_temp_max')
     return out
 
 
@@ -817,8 +824,10 @@ def _parse(text: str, source: str, root: Path, demo: bool) -> Config:
         raise ConfigError(f"{source}: place.timezone {place.timezone!r} is not a timezone name, like America/Chicago") from e
     table = "profiles" if "profiles" in raw or OLD_PROFILES_TABLE not in raw else OLD_PROFILES_TABLE
     profiles_t, limits_t, sources_t, home_t = (_table(raw, n, source) for n in (table, "limits", "sources", "home"))
-    profiles = {k: _flag(profiles_t.get(k, True), f"{table}.{k}", source) for k in PROFILES}
-    limits = {k: _num(limits_t.get(k, DEFAULT_LIMITS[k]), f"limits.{k}", source) for k in LIMITS}
+    profiles = {k: _flag(profiles_t.get(k, k in profile_rules.LEGACY_PROFILES), f"{table}.{k}", source) for k in PROFILES}
+    written_limits = {k: _num(limits_t[k], f"limits.{k}", source) for k in LIMITS if k in limits_t}
+    overrides = {k: v for k, v in written_limits.items() if v != DEFAULT_LIMITS[k]}
+    limits = profile_rules.values(profile_rules.resolve(profiles, overrides))
     order = limit_order_problems(limits)
     if order:
         raise ConfigError(f"{source}: " + "; ".join(order))
@@ -870,8 +879,12 @@ def _parse(text: str, source: str, root: Path, demo: bool) -> Config:
     seasons = raw.get("pollen_seasons", [])
     if not isinstance(seasons, list):
         raise ConfigError(f"{source}: pollen_seasons must be a list of [[pollen_seasons]] blocks")
+    stove = home_t.get('stove')
+    if stove is not None and stove != 'gas':
+        raise ConfigError(f'{source}: home.stove must be "gas" or left out')
     return Config(source, demo, place, road, profiles, limits, tuple(seasons), sources, _appliances(home_t, source), outdoor_from,
-                  _temp_unit(home_t, source), tuple(entries))
+                  _temp_unit(home_t, source), tuple(entries), overrides,
+                  tuple(k for k, v in written_limits.items() if v == DEFAULT_LIMITS[k]), stove)
 
 
 def load_config(env: Mapping[str, str] = os.environ, root: Path = ROOT) -> Config | None:
@@ -977,6 +990,8 @@ def public_view(cfg: Config, root: Path = ROOT) -> dict:
         "roads": [_road_row(r) for r in cfg.roads],   # every road in Config.roads order (the hand-set [road], then [[roads]] in
                                                       # file order), each with `on`: an index here is the route's ?i=
         "profiles": dict(cfg.profiles),
+        "profile_choices": [{'id': key, **spec} for key, spec in profile_rules.REGISTRY.items()],
+        "stove": cfg.stove,
         "limits": dict(cfg.limits),
         "pollen_seasons": list(cfg.pollen_seasons),
         "sources": dict(cfg.sources),

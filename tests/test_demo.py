@@ -57,7 +57,8 @@ def payload(current):
             "indoor_humidity": pick(i, "rhum", "rhum_corrected"), "indoor_temp_c": pick(i, "atmp", "atmp_corrected"),
             "outdoor_pm25": pick(o, "pm02_corrected", "pm02"), "outdoor_humidity": pick(o, "rhum_corrected", "rhum"),
             "outdoor_temp_c": pick(o, "atmp_corrected", "atmp"),
-            "indoor_location_id": i.get("locationId"), "outdoor_location_id": o.get("locationId")}
+            "indoor_location_id": i.get("locationId"), "outdoor_location_id": o.get("locationId"),
+            **{kind+'_'+key: row.get('timestamp' if key=='at' else key) for kind,row in (('indoor',i),('outdoor',o)) for key in ('at','via','stale','offline')}}
 
 
 def read(c, moment):
@@ -268,15 +269,15 @@ def test_rush_story(c):
     r = read(c, "rush")
     s = r["summary"]
     items = {i["id"]: i for i in s["items"]}
-    # the first sample people see stays simple: PM2.5 (the BQE's exhaust) leads, CO₂ follows, nothing else; pollen is
-    # low and the bedroom's humidity comfortable, so no pollen action, no humidity line and only exhaust in the sky
-    assert [i["id"] for i in s["items"]] == ["pm", "co2"]
+    # Kids lower the high-particle line to25; Allergies make the Low pollen index2 actionable.
+    # The bedroom remains comfortable, so there is no humidity action.
+    assert [i["id"] for i in s["items"]] == ["pm", "co2", "pollen"]
     assert s["also"] is None
     app = app_of(c, "rush")
     assert payload(c.get("/api/current?moment=rush").get_json())["indoor_humidity"] <= app["limits"]["rh_good"]
     # the tension: stale inside, dirty outside, so air out after the rush
     co2 = items["co2"]
-    assert co2["action"]["text"] == "Open a window for 10 min"
+    assert co2["action"]["text"] == "Air out"
     assert co2["action"]["when"] == "after 11 AM"
     assert datetime.fromisoformat(co2["action"]["when_end"]).hour >= 10
     assert co2["facts"]["since"] == "yesterday 9 PM"
@@ -286,12 +287,12 @@ def test_rush_story(c):
     assert 30 <= int(pm["num"]) <= 35
     assert pm["action"]["when"] == "until 11 AM"
     profiles = profiles_of(s)
-    # the runner: run after the dirty stretch ends, at the same 11 AM the windows wait for
-    assert profiles["runner"]["ok"] is False and profiles["runner"]["state"] == "Run after 11 AM"
-    # the toddler: stale now, after a stale night that peaked about 1,400
-    assert profiles["toddler"]["ok"] is False and profiles["toddler"]["state"] == "Stale indoors"
-    assert 1350 <= profiles["toddler"]["facts"]["night_peak"] <= 1450 and "last night" in profiles["toddler"]["why"].lower()
-    assert profiles["sinus"]["ok"] is True and profiles["sinus"]["state"] == "Pollen low"
+    # Runner uses the3h mean for now and names the upcoming dirty stretch.
+    assert profiles["runner"]["ok"] is False and profiles["runner"]["state"] == "Avoid 8–11 AM"
+    # Kids use their own25µg/m³ high-particle line before the CO₂ fallback.
+    assert profiles["toddler"]["ok"] is False and profiles["toddler"]["state"] == "Dirty outside"
+    assert "Kids" in profiles["toddler"]["why"] and "25" in profiles["toddler"]["why"]
+    assert profiles["sinus"]["ok"] is False and profiles["sinus"]["state"] == "Pollen at 2"
     ctx = c.get("/api/context?moment=rush").get_json()
     # Measured slow hours, with wind from the automatic SE side; the forecast turns away at 11.
     assert ctx["roads"] == [{"name": "the BQE", "short": "BQE", "reaching": True, "strength": "peak",
@@ -300,7 +301,7 @@ def test_rush_story(c):
                              "light_wind": False, "reach_m": 500, "far_toward": False,
                              "busy_source": "slow", "horizon_h": 12}]
     assert "road" not in ctx   # the legacy hand-set flag is absent
-    assert all(p["index"] < app["limits"]["pollen"] for p in ctx["pollen"])
+    assert max(p['index'] for p in ctx['pollen']) == app['limits']['pollen'] == 2
     assert ctx["status"] == {"pollen": "ok", "smoke": "ok", "road": "ok", "nearby": "ok"}
 
 
@@ -586,10 +587,10 @@ def test_indoor_near_story(c):
     # the actions as in the rush story
     assert pm["forecast"] is True and pm["facts"]["cause"] == "the BQE’s traffic" and pm["facts"]["pm_now"] == 22
     assert pm["action"]["when"] == "until 11 AM"
-    assert items["co2"]["action"]["text"] == "Open a window for 10 min" and items["co2"]["action"]["when"] == "after 11 AM"
+    assert items["co2"]["action"]["text"] == "Air out" and items["co2"]["action"]["when"] == "after 11 AM"
     profiles = profiles_of(s)
-    assert profiles["runner"]["state"] == "Run after 11 AM"
-    assert profiles["toddler"]["state"] == "Stale indoors" and profiles["sinus"]["state"] == "Pollen high"
+    assert profiles["runner"]["state"] == "Avoid 8–11 AM"
+    assert profiles["toddler"]["state"] == "Dirty outside" and profiles["sinus"]["state"] == "Pollen high"
     # the sinus sentence keeps the CO₂ airing beside its "windows shut", as the pollen card does
     assert "except a short airing for CO₂" in profiles["sinus"]["why"], profiles["sinus"]["why"]
 
@@ -616,7 +617,7 @@ def test_indoor_model_story(c):
     # air now, before it, so the airing doesn't read as a clash with "Windows shut · 8–11 AM"; the runner avoids it
     assert pm["action"]["when"] == "8–11 AM"
     co2 = items["co2"]
-    assert co2["action"]["text"] == "Open a window for 10 min" and co2["action"]["when"] == "now, before 8 AM"
+    assert co2["action"]["text"] == "Air out" and co2["action"]["when"] == "now, before 8 AM"
     assert "Do it before 8 AM, when the air outside gets dirtier." in co2["why"], co2["why"]
     assert profiles_of(s)["runner"]["state"] == "Avoid 8–11 AM"
 
@@ -640,10 +641,10 @@ def test_outdoor_only_story(c):
     profiles = profiles_of(s)
     assert profiles["toddler"]["state"] == "Needs an indoor monitor"
     assert profiles["sinus"]["state"] == "Pollen high" and "pollen only" in profiles["sinus"]["why"]
-    assert profiles["runner"]["state"] == "Run after 11 AM"
+    assert profiles["runner"]["state"] == "Avoid 8–11 AM"
 
 
-@pytest.mark.parametrize("moment", ["rush", "clear", "humid", "indoor-near", "indoor-model", "outdoor-only"])
+@pytest.mark.parametrize("moment", ["rush", "clear", "humid", "indoor-near", "indoor-model", "outdoor-only", 'asthma', 'warm', 'cold', 'indoor-particles'])
 def test_the_agent_gives_the_page_actions_and_misses_no_input(c, moment):
     """An assistant and the page say the same thing for the same moment: the agent builds its own request to the rules
     (agent_tools.now), so a field read differently there would change its actions silently."""
@@ -653,6 +654,16 @@ def test_the_agent_gives_the_page_actions_and_misses_no_input(c, moment):
     assert [(a["what"], a["action"], a["when"]) for a in agent["read"]["actions"]] == page
     assert set(agent["inputs"]) == {"indoor", "outdoor", "weather", "pollen", "smoke", "road"}
     assert not [k for k, e in agent["inputs"].items() if e["status"] == "missing"], agent["inputs"]
+
+
+@pytest.mark.parametrize('moment,required', [('asthma','indoor_pm'),('warm','indoor_temp'),('cold','indoor_temp'),('indoor-particles','indoor_pm')])
+def test_new_optional_rule_stories_use_current_synthetic_observations(c, moment, required):
+    result=read(c,moment)['summary']
+    assert required in [item['id'] for item in result['items']]
+    assert result['incomplete']==[] and result['all_clear'] is False
+    if moment=='asthma': assert profiles_of(result)['asthma']['state']=='Particles high indoors'
+    if moment=='cold': assert any('close the window and warm' in item['action']['text'] for item in result['items'])
+    if moment=='indoor-particles': assert any('possible source' in item['why'] for item in result['items'])
 
 
 def test_demo_route_closes_the_descriptor_when_a_bundle_file_is_a_directory(tmp_path, monkeypatch):

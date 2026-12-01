@@ -228,64 +228,94 @@
   "read": {
    "also": [
     {
-     "text": "Air the room briefly, then dry it",
+     "text": "Keep windows shut",
      "tone": "warn",
-     "why": "The room is too damp (64%), and the air outside holds more water."
+     "why": "Fine particles reach deep into the lungs. The line is 15, WHO’s guideline for a 24-hour average, used here for any hour. The southeast wind carries BQE rush-hour fumes onto the block. The forecast is Open-Meteo’s prediction for the wider area, scaled to what your backyard monitor measured over the last day."
     },
     {
-     "text": "Run after 8 PM",
+     "text": "Open a window for 10 min",
      "tone": "warn",
-     "why": "The BQE rush runs until 8 PM, with the wind toward Greenpoint."
-    },
-    {
-     "text": "Limit time outside",
-     "tone": "warn",
-     "why": "Tree pollen is 4 of 5."
+     "why": "Above 800 the air feels stale, and focus and sleep can suffer. It’s been over 800 since 3 PM. Do it before 5 PM, when the rush fumes arrive."
     }
    ],
    "clock": "4:30 PM",
    "generated_at": "2026-04-21T16:30:00-04:00",
+   "limits": {
+    "co2": {
+     "default": 800,
+     "source": "default",
+     "value": 800
+    },
+    "pm": {
+     "default": 15,
+     "source": "default",
+     "value": 15
+    },
+    "pm_high": {
+     "default": 35,
+     "source": "profile:toddler",
+     "value": 25
+    },
+    "pollen": {
+     "default": 3,
+     "source": "profile:sinus",
+     "value": 2
+    },
+    "rh_damp": {
+     "default": 60,
+     "source": "default",
+     "value": 60
+    },
+    "rh_dry": {
+     "default": 30,
+     "source": "default",
+     "value": 30
+    },
+    "rh_good": {
+     "default": 50,
+     "source": "default",
+     "value": 50
+    },
+    "rh_stop": {
+     "default": 55,
+     "source": "default",
+     "value": 55
+    },
+    "room_temp_max": {
+     "default": 26,
+     "source": "default",
+     "value": 26
+    },
+    "room_temp_min": {
+     "default": 18,
+     "source": "default",
+     "value": 18
+    }
+   },
    "profiles": [
     {
-     "action": "Air the room",
+     "action": "Stale indoors",
      "id": "toddler",
      "metric": "co2",
-     "name": "Toddler",
+     "name": "Kids",
      "tone": "warn",
-     "why": "CO₂ has been over 800 since 3:00 PM."
+     "why": "Stale air can make sleep lighter: air the apartment before the next nap."
     },
     {
-     "action": "Air the room briefly, then dry it",
+     "action": "Damp + pollen",
      "id": "sinus",
      "metric": "humidity",
-     "name": "Sinus & allergy",
-     "pollen": [
-      {
-       "in_season": true,
-       "index": 4,
-       "name": "Tree"
-      },
-      {
-       "in_season": true,
-       "index": 1,
-       "name": "Grass"
-      },
-      {
-       "in_season": false,
-       "index": 0,
-       "name": "Weed"
-      }
-     ],
+     "name": "Allergies",
      "tone": "warn",
-     "why": "The room is too damp (64%), and the air outside holds more water."
+     "why": "Damp inside and pollen outside: dehumidify with the windows shut, except a short airing for CO₂. The line is 2 (Allergies); the default is 3."
     },
     {
-     "action": "Run after 8 PM",
+     "action": "Avoid 5–10 PM",
      "id": "runner",
      "metric": "pm",
      "name": "Runner",
      "tone": "warn",
-     "why": "The BQE rush runs until 8 PM, with the wind toward Greenpoint."
+     "why": "Outdoor PM2.5 averaged 7.8 µg/m³ over the last 3 hours. The run limits are 15 and 35."
     }
    ],
    "status": "warn",
@@ -293,7 +323,40 @@
     "all_clear": false,
     "also": "Also: Humidity inside 64%.",
     "clock": "4:30 PM",
+    "incomplete": [],
     "items": [
+     {
+      "action": {
+       "text": "Keep windows shut",
+       "when": "today",
+       "when_end": null
+      },
+      "ctx": "Tree pollen, high today",
+      "facts": {
+       "airing_when": "when CO₂ is high",
+       "limit": 2,
+       "line_note": "The line is 2 (Allergies); the default is 3.",
+       "pollen_index": 4,
+       "pollen_type": "tree",
+       "roads": [
+        {
+         "band": null,
+         "name": "BQE",
+         "side": "SE"
+        }
+       ]
+      },
+      "forecast": false,
+      "id": "pollen",
+      "key": null,
+      "label": "Pollen today",
+      "limit_source": "profile:sinus",
+      "num": "4",
+      "profile": "sinus",
+      "score": 2.0,
+      "unit": "of 5",
+      "why": "Tree pollen sets off sneezing and a stuffy nose for allergic sinuses. Today it’s 4 of 5. Keep the windows shut, open one only briefly when CO₂ is high, and shower after time outside. The line is 2 (Allergies); the default is 3."
+     },
      {
       "action": {
        "text": "Keep windows shut",
@@ -303,16 +366,11 @@
       "ctx": "Peak 7 PM, BQE rush · now 7",
       "facts": {
        "cause": "BQE rush",
+       "limit": 15,
+       "line_note": "",
        "peak_at": "7 PM",
        "pm": 25,
        "pm_now": 7,
-       "roads": [
-        {
-         "band": null,
-         "name": "BQE",
-         "side": "SE"
-        }
-       ],
        "smoke": false,
        "wind_dir": 135
       },
@@ -320,6 +378,7 @@
       "id": "pm",
       "key": "out",
       "label": "PM2.5 outside",
+      "limit_source": "default",
       "num": "25",
       "profile": "runner",
       "score": 1.6666666666666667,
@@ -335,6 +394,8 @@
       "ctx": "55% over the 800 limit · over 800 all last night",
       "facts": {
        "co2": 1240,
+       "limit": 800,
+       "line_note": "",
        "rush_start": "5 PM",
        "since": "3 PM"
       },
@@ -342,47 +403,129 @@
       "id": "co2",
       "key": "in",
       "label": "CO₂ inside",
+      "limit_source": "default",
       "num": "1,240",
       "profile": "toddler",
       "score": 1.55,
       "unit": "ppm",
       "why": "Above 800 the air feels stale, and focus and sleep can suffer. It’s been over 800 since 3 PM. Do it before 5 PM, when the rush fumes arrive."
-     },
-     {
-      "action": {
-       "text": "Keep windows shut",
-       "when": "today",
-       "when_end": null
-      },
-      "ctx": "Tree pollen, high today",
-      "facts": {
-       "airing_when": "when CO₂ is high",
-       "pollen_index": 4,
-       "pollen_type": "tree"
-      },
-      "forecast": false,
-      "id": "pollen",
-      "key": null,
-      "label": "Pollen today",
-      "num": "4",
-      "profile": "sinus",
-      "score": 1.3333333333333333,
-      "unit": "of 5",
-      "why": "Tree pollen sets off sneezing and a stuffy nose for allergic sinuses. Today it’s 4 of 5. Keep the windows shut, open one only briefly when CO₂ is high, and shower after time outside."
      }
     ],
     "label": "Today",
+    "limits": {
+     "co2": {
+      "default": 800,
+      "source": "default",
+      "value": 800
+     },
+     "pm": {
+      "default": 15,
+      "source": "default",
+      "value": 15
+     },
+     "pm_high": {
+      "default": 35,
+      "source": "profile:toddler",
+      "value": 25
+     },
+     "pollen": {
+      "default": 3,
+      "source": "profile:sinus",
+      "value": 2
+     },
+     "rh_damp": {
+      "default": 60,
+      "source": "default",
+      "value": 60
+     },
+     "rh_dry": {
+      "default": 30,
+      "source": "default",
+      "value": 30
+     },
+     "rh_good": {
+      "default": 50,
+      "source": "default",
+      "value": 50
+     },
+     "rh_stop": {
+      "default": 55,
+      "source": "default",
+      "value": 55
+     },
+     "room_temp_max": {
+      "default": 26,
+      "source": "default",
+      "value": 26
+     },
+     "room_temp_min": {
+      "default": 18,
+      "source": "default",
+      "value": 18
+     }
+    },
     "profiles": [
      {
       "facts": {
-       "co2": 1240.0,
-       "night_peak": 1125
+       "co2": 1240.0
       },
       "id": "toddler",
-      "name": "Toddler",
+      "limits": {
+       "co2": {
+        "default": 800,
+        "source": "default",
+        "value": 800
+       },
+       "pm": {
+        "default": 15,
+        "source": "default",
+        "value": 15
+       },
+       "pm_high": {
+        "default": 35,
+        "source": "profile:toddler",
+        "value": 25
+       },
+       "pollen": {
+        "default": 3,
+        "source": "default",
+        "value": 3
+       },
+       "rh_damp": {
+        "default": 60,
+        "source": "default",
+        "value": 60
+       },
+       "rh_dry": {
+        "default": 30,
+        "source": "default",
+        "value": 30
+       },
+       "rh_good": {
+        "default": 50,
+        "source": "default",
+        "value": 50
+       },
+       "rh_stop": {
+        "default": 55,
+        "source": "default",
+        "value": 55
+       },
+       "room_temp_max": {
+        "default": 26,
+        "source": "default",
+        "value": 26
+       },
+       "room_temp_min": {
+        "default": 18,
+        "source": "default",
+        "value": 18
+       }
+      },
+      "name": "Kids",
       "ok": false,
       "state": "Stale indoors",
-      "why": "Stale air can make sleep lighter. Last night it stayed over 800, peaking at 1,125, so air before bed too."
+      "why": "Stale air can make sleep lighter: air the apartment before the next nap."
      },
      {
       "facts": {
@@ -391,23 +534,150 @@
        "rh": 64.0
       },
       "id": "sinus",
-      "name": "Sinus & allergy",
+      "limits": {
+       "co2": {
+        "default": 800,
+        "source": "default",
+        "value": 800
+       },
+       "pm": {
+        "default": 15,
+        "source": "default",
+        "value": 15
+       },
+       "pm_high": {
+        "default": 35,
+        "source": "default",
+        "value": 35
+       },
+       "pollen": {
+        "default": 3,
+        "source": "profile:sinus",
+        "value": 2
+       },
+       "rh_damp": {
+        "default": 60,
+        "source": "default",
+        "value": 60
+       },
+       "rh_dry": {
+        "default": 30,
+        "source": "default",
+        "value": 30
+       },
+       "rh_good": {
+        "default": 50,
+        "source": "default",
+        "value": 50
+       },
+       "rh_stop": {
+        "default": 55,
+        "source": "default",
+        "value": 55
+       },
+       "room_temp_max": {
+        "default": 26,
+        "source": "default",
+        "value": 26
+       },
+       "room_temp_min": {
+        "default": 18,
+        "source": "default",
+        "value": 18
+       }
+      },
+      "name": "Allergies",
       "ok": false,
       "state": "Damp + pollen",
-      "why": "Damp inside and pollen outside: dehumidify with the windows shut, except a short airing for CO₂."
+      "why": "Damp inside and pollen outside: dehumidify with the windows shut, except a short airing for CO₂. The line is 2 (Allergies); the default is 3."
      },
      {
       "facts": {
        "pm_now": 7.0,
+       "pm_smoothed": 7.8,
        "smoke": false
       },
       "id": "runner",
+      "limits": {
+       "co2": {
+        "default": 800,
+        "source": "default",
+        "value": 800
+       },
+       "pm": {
+        "default": 15,
+        "source": "default",
+        "value": 15
+       },
+       "pm_high": {
+        "default": 35,
+        "source": "default",
+        "value": 35
+       },
+       "pollen": {
+        "default": 3,
+        "source": "default",
+        "value": 3
+       },
+       "rh_damp": {
+        "default": 60,
+        "source": "default",
+        "value": 60
+       },
+       "rh_dry": {
+        "default": 30,
+        "source": "default",
+        "value": 30
+       },
+       "rh_good": {
+        "default": 50,
+        "source": "default",
+        "value": 50
+       },
+       "rh_stop": {
+        "default": 55,
+        "source": "default",
+        "value": 55
+       },
+       "room_temp_max": {
+        "default": 26,
+        "source": "default",
+        "value": 26
+       },
+       "room_temp_min": {
+        "default": 18,
+        "source": "default",
+        "value": 18
+       }
+      },
       "name": "Runner",
       "ok": false,
       "state": "Avoid 5–10 PM",
-      "why": "PM2.5 outside is forecast over 15 in those hours: run before or after."
+      "why": "Outdoor PM2.5 averaged 7.8 µg/m³ over the last 3 hours. The run limits are 15 and 35."
      }
     ],
+    "settings": {
+     "limits": {
+      "co2": 800,
+      "pm": 15,
+      "pm_high": 25,
+      "pollen": 2,
+      "rh_damp": 60,
+      "rh_dry": 30,
+      "rh_good": 50,
+      "rh_stop": 55,
+      "room_temp_max": 26,
+      "room_temp_min": 18
+     },
+     "profiles": {
+      "asthma": false,
+      "over65": false,
+      "runner": true,
+      "sinus": true,
+      "toddler": true
+     },
+     "stove": null
+    },
     "timeline": {
      "co2": [
       [
@@ -693,9 +963,10 @@
        7
       ]
      ]
-    }
+    },
+    "valid_until": "2026-04-21T16:40:00-04:00"
    },
-   "why": "CO₂ has been over the 800 limit since 3:00 PM."
+   "why": "Tree pollen sets off sneezing and a stuffy nose for allergic sinuses. Today it’s 4 of 5. Keep the windows shut, open one only briefly when CO₂ is high, and shower after time outside. The line is 2 (Allergies); the default is 3."
   }
  },
  "morning": {
@@ -927,64 +1198,94 @@
   "read": {
    "also": [
     {
-     "text": "Air the room briefly, then dry it",
+     "text": "Open a window for 10 min",
      "tone": "warn",
-     "why": "The room is too damp (64%), and the air outside holds more water."
+     "why": "Above 800 the air feels stale, and focus and sleep can suffer. It’s been over 800 since yesterday 10 PM."
     },
     {
-     "text": "Run after 10 AM",
+     "text": "Run the dehumidifier",
      "tone": "warn",
-     "why": "The BQE rush runs until 10 AM, with the wind toward Greenpoint."
-    },
-    {
-     "text": "Limit time outside",
-     "tone": "warn",
-     "why": "Tree pollen is 4 of 5."
+     "why": "Above 60%, mold and dust mites grow, which is hard on sinuses. Outside is wetter (85%), so a window won’t dry the room. The AC’s dry mode works too. Stop at 55%."
     }
    ],
    "clock": "7:45 AM",
    "generated_at": "2026-04-21T07:45:00-04:00",
+   "limits": {
+    "co2": {
+     "default": 800,
+     "source": "default",
+     "value": 800
+    },
+    "pm": {
+     "default": 15,
+     "source": "default",
+     "value": 15
+    },
+    "pm_high": {
+     "default": 35,
+     "source": "profile:toddler",
+     "value": 25
+    },
+    "pollen": {
+     "default": 3,
+     "source": "profile:sinus",
+     "value": 2
+    },
+    "rh_damp": {
+     "default": 60,
+     "source": "default",
+     "value": 60
+    },
+    "rh_dry": {
+     "default": 30,
+     "source": "default",
+     "value": 30
+    },
+    "rh_good": {
+     "default": 50,
+     "source": "default",
+     "value": 50
+    },
+    "rh_stop": {
+     "default": 55,
+     "source": "default",
+     "value": 55
+    },
+    "room_temp_max": {
+     "default": 26,
+     "source": "default",
+     "value": 26
+    },
+    "room_temp_min": {
+     "default": 18,
+     "source": "default",
+     "value": 18
+    }
+   },
    "profiles": [
     {
-     "action": "Air the room",
+     "action": "Stale indoors",
      "id": "toddler",
      "metric": "co2",
-     "name": "Toddler",
+     "name": "Kids",
      "tone": "warn",
-     "why": "CO₂ has been over 800 since 10:05 PM yesterday."
+     "why": "Stale air can make sleep lighter: air the apartment before the next nap."
     },
     {
-     "action": "Air the room briefly, then dry it",
+     "action": "Damp + pollen",
      "id": "sinus",
      "metric": "humidity",
-     "name": "Sinus & allergy",
-     "pollen": [
-      {
-       "in_season": true,
-       "index": 4,
-       "name": "Tree"
-      },
-      {
-       "in_season": true,
-       "index": 1,
-       "name": "Grass"
-      },
-      {
-       "in_season": false,
-       "index": 0,
-       "name": "Weed"
-      }
-     ],
+     "name": "Allergies",
      "tone": "warn",
-     "why": "The room is too damp (64%), and the air outside holds more water."
+     "why": "Damp inside and pollen outside: dehumidify with the windows shut, except a short airing for CO₂. The line is 2 (Allergies); the default is 3."
     },
     {
-     "action": "Run after 10 AM",
+     "action": "Clean air",
      "id": "runner",
      "metric": "pm",
      "name": "Runner",
-     "tone": "warn",
-     "why": "The BQE rush runs until 10 AM, with the wind toward Greenpoint."
+     "tone": "good",
+     "why": "Outdoor PM2.5 averaged 7.0 µg/m³ over the last 3 hours. The run limits are 15 and 35."
     }
    ],
    "status": "warn",
@@ -992,28 +1293,8 @@
     "all_clear": false,
     "also": null,
     "clock": "7:45 AM",
+    "incomplete": [],
     "items": [
-     {
-      "action": {
-       "text": "Open a window for 10 min",
-       "when": "now",
-       "when_end": null
-      },
-      "ctx": "55% over the 800 limit · over 800 all last night",
-      "facts": {
-       "co2": 1240,
-       "since": "yesterday 10 PM"
-      },
-      "forecast": false,
-      "id": "co2",
-      "key": "in",
-      "label": "CO₂ inside",
-      "num": "1,240",
-      "profile": "toddler",
-      "score": 1.55,
-      "unit": "ppm",
-      "why": "Above 800 the air feels stale, and focus and sleep can suffer. It’s been over 800 since yesterday 10 PM."
-     },
      {
       "action": {
        "text": "Keep windows shut",
@@ -1023,6 +1304,8 @@
       "ctx": "Tree pollen, high today",
       "facts": {
        "airing_when": "when CO₂ is high",
+       "limit": 2,
+       "line_note": "The line is 2 (Allergies); the default is 3.",
        "pollen_index": 4,
        "pollen_type": "tree",
        "roads": [
@@ -1037,11 +1320,36 @@
       "id": "pollen",
       "key": null,
       "label": "Pollen today",
+      "limit_source": "profile:sinus",
       "num": "4",
       "profile": "sinus",
-      "score": 1.3333333333333333,
+      "score": 2.0,
       "unit": "of 5",
-      "why": "Tree pollen sets off sneezing and a stuffy nose for allergic sinuses. Today it’s 4 of 5. Keep the windows shut, open one only briefly when CO₂ is high, and shower after time outside."
+      "why": "Tree pollen sets off sneezing and a stuffy nose for allergic sinuses. Today it’s 4 of 5. Keep the windows shut, open one only briefly when CO₂ is high, and shower after time outside. The line is 2 (Allergies); the default is 3."
+     },
+     {
+      "action": {
+       "text": "Open a window for 10 min",
+       "when": "now",
+       "when_end": null
+      },
+      "ctx": "55% over the 800 limit · over 800 all last night",
+      "facts": {
+       "co2": 1240,
+       "limit": 800,
+       "line_note": "",
+       "since": "yesterday 10 PM"
+      },
+      "forecast": false,
+      "id": "co2",
+      "key": "in",
+      "label": "CO₂ inside",
+      "limit_source": "default",
+      "num": "1,240",
+      "profile": "toddler",
+      "score": 1.55,
+      "unit": "ppm",
+      "why": "Above 800 the air feels stale, and focus and sleep can suffer. It’s been over 800 since yesterday 10 PM."
      },
      {
       "action": {
@@ -1053,6 +1361,8 @@
       "facts": {
        "drier_out": false,
        "dry": false,
+       "limit": 60,
+       "line_note": "",
        "rh": 64,
        "rh_out": 85
       },
@@ -1060,6 +1370,7 @@
       "id": "rh",
       "key": null,
       "label": "Humidity inside",
+      "limit_source": "default",
       "num": "64",
       "profile": "sinus",
       "score": 1.0666666666666667,
@@ -1068,17 +1379,120 @@
      }
     ],
     "label": "Today",
+    "limits": {
+     "co2": {
+      "default": 800,
+      "source": "default",
+      "value": 800
+     },
+     "pm": {
+      "default": 15,
+      "source": "default",
+      "value": 15
+     },
+     "pm_high": {
+      "default": 35,
+      "source": "profile:toddler",
+      "value": 25
+     },
+     "pollen": {
+      "default": 3,
+      "source": "profile:sinus",
+      "value": 2
+     },
+     "rh_damp": {
+      "default": 60,
+      "source": "default",
+      "value": 60
+     },
+     "rh_dry": {
+      "default": 30,
+      "source": "default",
+      "value": 30
+     },
+     "rh_good": {
+      "default": 50,
+      "source": "default",
+      "value": 50
+     },
+     "rh_stop": {
+      "default": 55,
+      "source": "default",
+      "value": 55
+     },
+     "room_temp_max": {
+      "default": 26,
+      "source": "default",
+      "value": 26
+     },
+     "room_temp_min": {
+      "default": 18,
+      "source": "default",
+      "value": 18
+     }
+    },
     "profiles": [
      {
       "facts": {
-       "co2": 1240.0,
-       "night_peak": 1240
+       "co2": 1240.0
       },
       "id": "toddler",
-      "name": "Toddler",
+      "limits": {
+       "co2": {
+        "default": 800,
+        "source": "default",
+        "value": 800
+       },
+       "pm": {
+        "default": 15,
+        "source": "default",
+        "value": 15
+       },
+       "pm_high": {
+        "default": 35,
+        "source": "profile:toddler",
+        "value": 25
+       },
+       "pollen": {
+        "default": 3,
+        "source": "default",
+        "value": 3
+       },
+       "rh_damp": {
+        "default": 60,
+        "source": "default",
+        "value": 60
+       },
+       "rh_dry": {
+        "default": 30,
+        "source": "default",
+        "value": 30
+       },
+       "rh_good": {
+        "default": 50,
+        "source": "default",
+        "value": 50
+       },
+       "rh_stop": {
+        "default": 55,
+        "source": "default",
+        "value": 55
+       },
+       "room_temp_max": {
+        "default": 26,
+        "source": "default",
+        "value": 26
+       },
+       "room_temp_min": {
+        "default": 18,
+        "source": "default",
+        "value": 18
+       }
+      },
+      "name": "Kids",
       "ok": false,
       "state": "Stale indoors",
-      "why": "Stale air can make sleep lighter. Last night it stayed over 800, peaking at 1,240, so air before bed too."
+      "why": "Stale air can make sleep lighter: air the apartment before the next nap."
      },
      {
       "facts": {
@@ -1087,23 +1501,150 @@
        "rh": 64.0
       },
       "id": "sinus",
-      "name": "Sinus & allergy",
+      "limits": {
+       "co2": {
+        "default": 800,
+        "source": "default",
+        "value": 800
+       },
+       "pm": {
+        "default": 15,
+        "source": "default",
+        "value": 15
+       },
+       "pm_high": {
+        "default": 35,
+        "source": "default",
+        "value": 35
+       },
+       "pollen": {
+        "default": 3,
+        "source": "profile:sinus",
+        "value": 2
+       },
+       "rh_damp": {
+        "default": 60,
+        "source": "default",
+        "value": 60
+       },
+       "rh_dry": {
+        "default": 30,
+        "source": "default",
+        "value": 30
+       },
+       "rh_good": {
+        "default": 50,
+        "source": "default",
+        "value": 50
+       },
+       "rh_stop": {
+        "default": 55,
+        "source": "default",
+        "value": 55
+       },
+       "room_temp_max": {
+        "default": 26,
+        "source": "default",
+        "value": 26
+       },
+       "room_temp_min": {
+        "default": 18,
+        "source": "default",
+        "value": 18
+       }
+      },
+      "name": "Allergies",
       "ok": false,
       "state": "Damp + pollen",
-      "why": "Damp inside and pollen outside: dehumidify with the windows shut, except a short airing for CO₂."
+      "why": "Damp inside and pollen outside: dehumidify with the windows shut, except a short airing for CO₂. The line is 2 (Allergies); the default is 3."
      },
      {
       "facts": {
        "pm_now": 7.0,
+       "pm_smoothed": 7.0,
        "smoke": false
       },
       "id": "runner",
+      "limits": {
+       "co2": {
+        "default": 800,
+        "source": "default",
+        "value": 800
+       },
+       "pm": {
+        "default": 15,
+        "source": "default",
+        "value": 15
+       },
+       "pm_high": {
+        "default": 35,
+        "source": "default",
+        "value": 35
+       },
+       "pollen": {
+        "default": 3,
+        "source": "default",
+        "value": 3
+       },
+       "rh_damp": {
+        "default": 60,
+        "source": "default",
+        "value": 60
+       },
+       "rh_dry": {
+        "default": 30,
+        "source": "default",
+        "value": 30
+       },
+       "rh_good": {
+        "default": 50,
+        "source": "default",
+        "value": 50
+       },
+       "rh_stop": {
+        "default": 55,
+        "source": "default",
+        "value": 55
+       },
+       "room_temp_max": {
+        "default": 26,
+        "source": "default",
+        "value": 26
+       },
+       "room_temp_min": {
+        "default": 18,
+        "source": "default",
+        "value": 18
+       }
+      },
       "name": "Runner",
       "ok": true,
       "state": "Clean air",
-      "why": "Outdoor PM2.5 is under 15."
+      "why": "Outdoor PM2.5 averaged 7.0 µg/m³ over the last 3 hours. The run limits are 15 and 35."
      }
     ],
+    "settings": {
+     "limits": {
+      "co2": 800,
+      "pm": 15,
+      "pm_high": 25,
+      "pollen": 2,
+      "rh_damp": 60,
+      "rh_dry": 30,
+      "rh_good": 50,
+      "rh_stop": 55,
+      "room_temp_max": 26,
+      "room_temp_min": 18
+     },
+     "profiles": {
+      "asthma": false,
+      "over65": false,
+      "runner": true,
+      "sinus": true,
+      "toddler": true
+     },
+     "stove": null
+    },
     "timeline": {
      "co2": [
       [
@@ -1486,9 +2027,10 @@
        7
       ]
      ]
-    }
+    },
+    "valid_until": "2026-04-21T07:55:00-04:00"
    },
-   "why": "CO₂ has been over the 800 limit since 10:05 PM yesterday."
+   "why": "Tree pollen sets off sneezing and a stuffy nose for allergic sinuses. Today it’s 4 of 5. Keep the windows shut, open one only briefly when CO₂ is high, and shower after time outside. The line is 2 (Allergies); the default is 3."
   }
  }
 }

@@ -56,6 +56,8 @@ class Moment:
     outdoor_from: int | str | None = None
     data: str | None = None   # the moment whose made-up readings this one shows (None: its own); pollen is always its own
     smoke_detected: bool = False   # NOAA's made-up smoke detection for this story
+    profiles: tuple[str, ...] | None = None   # isolated rule fixtures; None uses the demo home's selected profiles
+    stove: str | None = None
 
 
 MOMENTS = {
@@ -126,6 +128,13 @@ HIDDEN = {
                             outdoor_from="model", data="rush"),
     "outdoor-only": replace(MOMENTS["rush"], pollen_today=RUSH_POLLEN, pollen_tomorrow=RUSH_POLLEN_TOMORROW, key="outdoor-only", label="Outdoor monitor only", indoor=False, data="rush"),
 }
+
+HIDDEN['asthma'] = replace(MOMENTS['clear'], key='asthma', label='Asthma, indoor particles', profiles=('toddler', 'asthma'),
+                           pm_in=20, rh_in=45, pm_out=4, data=None)
+HIDDEN['warm'] = replace(MOMENTS['clear'], key='warm', label='Warm room', profiles=('over65',), t_in=29, data=None)
+HIDDEN['cold'] = replace(MOMENTS['clear'], key='cold', label='Cold room, CO₂ high', profiles=('over65',), t_in=17, co2=1200, data=None)
+HIDDEN['indoor-particles'] = replace(MOMENTS['clear'], key='indoor-particles', label='Particles indoors, gas cooking possible',
+                                    profiles=(), stove='gas', pm_in=22, data=None)
 
 # Effect stories use the same sources and rules as a home, with their own readings and curves. The west wind carries
 # road exhaust away; smoke is regional PM2.5, while the spring pollen story keeps the measured air otherwise clear.

@@ -185,9 +185,11 @@
   const SUB_CHECK_TIMEOUT_MS = 3000;    // reading the browser's own push subscription: past this, it is treated as none
   const POP_GAP_PX = 8;                 // the computer's panel sits this far under the bell
   const IOS_PUSH_MIN = [16, 4];         // the first iOS with web push, for Home Screen apps only (WebKit)
-  const ITEMS = [['co2', 'CO₂ inside'], ['rh', 'Humidity inside'], ['pm', 'PM2.5 outside'], ['pollen', 'Pollen today'],
-    ['offline', 'Monitor offline']];    // the Summary's item ids and labels (summary.py), and the Offline alert
   const APP = root.APP || {};
+  const ITEMS = [['co2', 'CO₂ inside'], ['rh', 'Humidity inside'], ['pm', 'PM2.5 outside'],
+    ...(APP.profiles?.over65 ? [['indoor_temp', 'Temperature inside']] : []),
+    ...(APP.profiles?.asthma || APP.stove === 'gas' ? [['indoor_pm', 'PM2.5 inside']] : []), ['pollen', 'Pollen today'],
+    ['offline', 'Monitor offline']];    // the Summary's item ids and labels (summary.py), and the Offline alert
   const QUIET_FALLBACK = [22, 7];       // alert_rules.QUIET_DEFAULT, for a page served without it
   const QUIET = Array.isArray(APP.alerts_quiet) ? APP.alerts_quiet : QUIET_FALLBACK;   // the default quiet hours, from the server
 
@@ -256,6 +258,8 @@
     moon: '<path d="M20 14.6A8 8 0 0 1 9.4 4 8.1 8.1 0 1 0 20 14.6z"/>',
     send: '<path d="M21 3 10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/>' };
   const I = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
+  ICON.indoor_pm = ICON.pm;
+  ICON.indoor_temp = '<use href="/static/icons/profiles.svg#i-heat"/>';
 
   // The texts the panel shows.
   const T = {

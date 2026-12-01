@@ -31,8 +31,8 @@ TOOLS = [
         "description": (
             "The owner's own home air right now, from their Home Air: indoor and outdoor readings (CO2, PM2.5, humidity, "
             "temperature) and what to do, each action with when and why (open or close a window, air a room, run the "
-            "purifier or dehumidifier), plus whether the air suits each person type the home chose (toddler, sinus and "
-            "allergy, runner). Use it for: is my air OK, is there enough fresh air, should I open the window, is it OK "
+            "dehumidifier or AC dry mode), plus whether the air suits the selected people (Kids, Asthma, Allergies, Over 65 and "
+            "Runner). Use it for: is my air OK, is there enough fresh air, should I open the window, is it OK "
             "to run, cook or sleep with the window open. Each reading has the time it was measured (UTC), and `inputs` says which sources answered (missing ones say why). Not for "
             "other places, weather forecasts or medical advice."),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -87,6 +87,7 @@ def _reading(row, keys):
         return None
     out = {k: _pick(row, v) for k, v in keys.items()}
     out.update(name=row.get("locationName"), id=row.get("locationId"), at=row.get("timestamp"))
+    out.update(via=row.get('via'), stale=bool(row.get('stale')), offline=bool(row.get('offline')))
     if row.get("source"):
         out["source"] = row["source"]
     return out
@@ -185,6 +186,8 @@ def read_now(fetch):
                "outdoor_pm25": (o or {}).get("pm25"), "outdoor_humidity": (o or {}).get("humidity"),
                "outdoor_temp_c": (o or {}).get("temp_c"),
                "indoor_location_id": (i or {}).get("id"), "outdoor_location_id": (o or {}).get("id")}
+    for kind, reading in (('indoor', i), ('outdoor', o)):
+        payload.update({kind + '_' + key: (reading or {}).get(key) for key in ('at', 'via', 'stale', 'offline')})
     read = fetch("/api/analyze", payload)
     if not isinstance(read, dict) or read.get("error"):
         raise ToolError((read or {}).get("error") if isinstance(read, dict) else "The air read failed.")
@@ -216,6 +219,7 @@ def now(fetch, settings):
             r.pop("id", None)
     return {"home": _home(settings), "units": UNITS, "readings": {"indoor": i, "outdoor": o},
             "read": {"status": read.get("status"), "written_at": read.get("clock"), "all_clear": summary.get("all_clear"),
+                     'incomplete': summary.get('incomplete') or [], 'limits': read.get('limits') or {},
                      "source_line": _source_line(i, "indoor", settings) or _source_line(o, "outdoor", settings),
                      "actions": items, "profiles": profiles},
             "inputs": inputs}

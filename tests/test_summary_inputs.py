@@ -12,7 +12,8 @@ def test_hourly_weather_dew_point_drives_damp_room_airing(canned, monkeypatch):
     weather = {"hourly": {"time": ["2026-11-08T16:00", "2026-11-08T18:00", "2026-11-08T19:00"],
                           "dew_point_2m": [17, 9]}}
     monkeypatch.setattr(sources, "get_open_meteo_data", lambda: weather)
-    monkeypatch.setattr(summary, "APPLIANCES", set())
+    from dataclasses import replace
+    monkeypatch.setattr(air_read.runtime, "CFG", replace(air_read.runtime.CFG, appliances=()))
     inputs = air_read.summary_inputs({}, 600, 64, 80, 21, 21, 4, [], [], now)
     assert [h["dew"] for h in inputs["hourly"]] == [17, 9, None]
     rh = next(i for i in summary.build_summary(**inputs)["items"] if i["id"] == "rh")

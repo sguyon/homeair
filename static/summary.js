@@ -26,6 +26,10 @@
   // a "before 4 PM" whose moment has passed is dropped, so a page left open never shows a stale time
   const staleWhen = (action, now) => (!action || !action.when) ? null
     : (action.when_end && Date.parse(action.when_end) <= +now) ? null : action.when;
+  const sameFields = (a, b) => !!a && !!b && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(key => a[key] === b[key]);
+  const summaryCurrent = (summary, app, now) => !!summary?.valid_until && Date.parse(summary.valid_until) > +now &&
+    sameFields(summary.settings?.profiles, app.profiles) && sameFields(summary.settings?.limits, app.limits) &&
+    (summary.settings?.stove || null) === (app.stove || null);
   const tipSide = (px, width, tipWidth) => px + 16 + tipWidth > width ? 'left' : 'right';
   // The page's clock. The demo (window.APP.now) runs from its story moment, advancing as the tab stays open; a real home
   // runs on the real clock. For what the page shows; timers and cache stamps keep Date.now().
@@ -37,11 +41,9 @@
   const readingsNow = () => { const n = root.APP && root.APP.now; return n ? new Date(Date.parse(n.at)) : new Date(); };
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const PROFILE_ICON = {
-    toddler: '<svg viewBox="0 0 24 24"><path d="M10 16c.5.3 1.2.5 2 .5s1.5-.2 2-.5"/><path d="M15 12h.01"/><path d="M19.38 6.813A9 9 0 0 1 20.8 10.2a2 2 0 0 1 0 3.6 9 9 0 0 1-17.6 0 2 2 0 0 1 0-3.6A9 9 0 0 1 12 3c2 0 3.5 1.1 3.5 2.5s-.9 2.5-2 2.5c-.8 0-1.5-.4-1.5-1"/><path d="M9 12h.01"/></svg>',
-    sinus: '<svg viewBox="0 0 24 24"><path d="M12.8 19.6A2 2 0 1 0 14 16H2"/><path d="M17.5 8a2.5 2.5 0 1 1 2 4H2"/><path d="M9.8 4.4A2 2 0 1 1 11 8H2"/></svg>',
-    runner: '<svg viewBox="0 0 24 24"><circle cx="13" cy="4" r="1"/><path d="M4 17l5 1l.75-1.5"/><path d="M15 21v-4l-4-3l1-6"/><path d="M7 12V9l5-1l3 3l3 1"/></svg>',
-  };
+  const PROFILE_ICON = Object.fromEntries(Object.entries({toddler: 'child', asthma: 'asthma', sinus: 'sinus', over65: 'heat', runner: 'runner'}).map(([key, icon]) =>
+    [key, '<svg viewBox="0 0 24 24" aria-hidden="true"><use href="/static/icons/profiles.svg#i-' + icon + '"/></svg>']));
+
   const INFO = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4" stroke-linecap="round"/><circle cx="8" cy="4.9" r=".9" fill="currentColor" stroke="none"/></svg>';
   // a tap target that opens a sentence over what's below; body is HTML
   // label: what the tap target names for screen readers and shows on hover (a profile icon: "Toddler: Stale indoors")
@@ -55,6 +57,7 @@
   const itemProfileHtml = (it, profiles) => {
     if (!it.why) return '';
     const n = (profiles || []).find(x => x.id === it.profile);
+    if (it.limit_source === 'household') return popHtml('You set this', esc(it.why), 'sx-nchip');
     if (!n) return popHtml(INFO, esc(it.why));
     return popHtml(`${PROFILE_ICON[n.id] || ''}${esc(n.state)}`,
       `${esc(it.why)}<span class="sx-nl"><strong>${esc(n.name)}:</strong> ${esc(n.why)}</span>`, `sx-nchip ${tone(n)}`);
@@ -87,7 +90,7 @@
   const kickHtml = (label, profiles, showLabel = true) =>
     `<div class="sx-kick">${showLabel ? `<span>${esc(label)}</span>` : '<span></span>'}${profilesHeadHtml(profiles)}</div>`;
 
-  const api = { tempText, appNow, readingsNow, pmPastSvg, kickHtml, hoursOf, lerp, shareOfLimit, fmtClock, staleWhen, tipSide, hourLabel, profilesHeadHtml, itemProfileHtml, fitLabel, rhLabelY, peakAhead, rewire };
+  const api = { tempText, appNow, readingsNow, pmPastSvg, kickHtml, hoursOf, lerp, shareOfLimit, fmtClock, staleWhen, summaryCurrent, tipSide, hourLabel, profilesHeadHtml, itemProfileHtml, fitLabel, rhLabelY, peakAhead, rewire };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ── drawing ──
@@ -291,9 +294,15 @@
     if (s.items && s.items.length) {
       html += `<div class="sx-items n${s.items.length}">${s.items.map(it => itemHtml(it, now, s.profiles)).join('')}</div>`;
       if (s.also) html += `<div class="sx-also">${esc(s.also)}</div>`;
+    } else if (s.expired) {
+      html += '<div class="sx-clear"><div class="sx-big">Readings need refresh</div><div class="sx-sub">Refresh to check the current air.</div></div>';
+    } else if (s.incomplete?.length) {
+      const missing = s.incomplete.map(key => ({indoor_temp: 'indoor temperature', indoor_pm: 'indoor particles'}[key] || key)).join(' and ');
+      html += `<div class="sx-clear"><div class="sx-big">Current readings needed</div><div class="sx-sub">No current reading for ${esc(missing)}.</div></div>`;
     } else {
       html += '<div class="sx-clear"><div class="sx-big">All clear.</div><div class="sx-sub">Nothing to do inside or out.</div></div>';
     }
+    if (s.items?.length && s.incomplete?.length) html += '<div class="sx-also">Some indoor readings are unavailable.</div>';
     html += '<div class="sx-tl"></div>';
     if (!root.APP?.public && (root.APP?.roads || []).some(r => r.on && r.found === 'auto')) html += '<p class="around-note">Roads © OpenStreetMap contributors</p>';
     el.innerHTML = html;
