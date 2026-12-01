@@ -244,6 +244,11 @@ def set_keys(text: str, section: str, values: dict) -> str:
         start = next((i for i, l in enumerate(lines) if re.fullmatch(rf"\s*\[{re.escape(section)}\]\s*(#.*)?", l.rstrip("\r\n"))), None)
         end = next((i for i in range(start + 1, len(lines)) if SECTION_RE.match(lines[i])), len(lines)) if start is not None else None
         at = next((i for i in range(start + 1, end) if re.match(rf"\s*{re.escape(key)}\s*=", lines[i])), None) if start is not None else None
+        if value is None:
+            if at is not None:
+                del lines[at]
+                text = "".join(lines)
+            continue
         if at is not None:
             lines[at] = f"{key} = {_toml_value(value)}\n"
             text = "".join(lines)
@@ -497,6 +502,7 @@ class RoadEntry:
     rush: tuple = ()
     route: str | None = None
     slow: tuple[tuple[int, int], ...] = ()   # weekday [from, to) hours measured slow from the road's speeds (road_timing.py)
+    selection: str | None = None   # automatic selection reason, kept when the owner switches a road on or off
 
 
 @dataclass(frozen=True)
@@ -749,13 +755,16 @@ def _road_entry(t, i: int, source: str) -> RoadEntry:
         raise ConfigError(f"{source}: {where} side must be one of: " + ", ".join(roads_mod.SECTORS))
     if found is not None and found != ROAD_FOUND:
         raise ConfigError(f"{source}: {where} found must be \"{ROAD_FOUND}\" or left out")
+    selection = text("selection")
+    if selection is not None and selection not in ("near_highway", "near_main_road", "calm_highway", "outside_main_range", "road_limit"):
+        raise ConfigError(f"{source}: {where} selection is not a known automatic road selection reason")
     toward = _road_toward(t["toward"], f"{where} toward", source) if "toward" in t else None
     calm = _road_toward(t["toward_calm"], f"{where} toward_calm", source) if "toward_calm" in t else None
     return RoadEntry(name=name, kind=(text("kind") or "highway").strip() or "highway", key=text("key"), data=text("data"),
                      country=text("country"), band=band, side=side, toward=toward, toward_calm=calm,
                      aadt=_opt_int(t, "aadt", where, source), trucks_pct=_opt_int(t, "trucks_pct", where, source), found=found,
                      on=_flag(t.get("on", True), f"{where} on", source),
-                     slow=_road_slow(t["slow"], f"{where} slow", source) if "slow" in t else ())
+                     slow=_road_slow(t["slow"], f"{where} slow", source) if "slow" in t else (), selection=selection)
 
 
 def _route_side(lat: float, lon: float, route: str, root: Path) -> str | None:
@@ -980,3 +989,49 @@ def public_view(cfg: Config, root: Path = ROOT) -> dict:
         view["road"] = {"name": cfg.road.name, "kind": cfg.road.kind, "toward": list(cfg.road.toward), "rush": [list(r) for r in cfg.road.rush],
                         "distance_km": None if p.lat is None else road_distance_km(p.lat, p.lon, cfg.road, root)}
     return view
+
+
+class RevisionConflict(ConfigError):
+    """A newer settings file must be reviewed before another browser save."""
+
+
+@dataclass(frozen=True)
+class EditResult:
+    config: Config
+    revision: str
+    backup: Path | None
+    changed: bool
+    previous_text: str
+
+
+def revision(path: Path) -> str:
+    """Opaque content revision, with no settings in a browser response."""
+    import hashlib
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def edit(path: Path, expected_revision: str, transform) -> EditResult:
+    """Validate, back up and atomically save one edit. Caller holds the app's save lock.
+
+    This detects external edits visible now, not a cross-process transaction. The server
+    also binds/checks the startup target and keeps its lock through runtime apply.
+    """
+    import hashlib
+    raw = path.read_bytes()
+    current = hashlib.sha256(raw).hexdigest()
+    if not isinstance(expected_revision, str) or expected_revision != current:
+        raise RevisionConflict('Settings changed. Reload to review the saved choices before saving again.')
+    previous = raw.decode('utf-8')
+    candidate = transform(previous)
+    load_config({'CONFIG_TOML': candidate})
+    changed = candidate != previous
+    backup = backup_config(path) if changed else None
+    if changed:
+        replace_text(path, candidate)
+    try:
+        cfg = load_config({'CONFIG_FILE': str(path)})
+    except Exception:
+        if changed:
+            replace_text(path, previous)
+        raise
+    return EditResult(cfg, revision(path), backup, changed, previous)

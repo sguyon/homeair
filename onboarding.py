@@ -1,0 +1,233 @@
+"""Small local setup state and public projections. Saved config remains authoritative.
+
+No HTTP or app globals: routes supply the home, capability and monitor snapshots.
+The progress file never contains a location, credential or monitor identity.
+"""
+
+import json
+import os
+import tempfile
+from pathlib import Path
+import roads
+
+from config import APPLIANCES, PROFILES, ConfigError, public_view, set_keys
+
+PROGRESS_NAME = "onboarding-state.json"
+STEPS = ("location", "profiles", "monitors")
+PROGRESS_MAX_BYTES = 2048  # bytes: four workflow fields only
+
+
+def read_progress(path):
+    try:
+        with Path(path).open("rb") as stream:
+            raw = stream.read(PROGRESS_MAX_BYTES + 1)
+        if len(raw) > PROGRESS_MAX_BYTES:
+            return {}
+        return _progress(json.loads(raw))
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _progress(value):
+    if not isinstance(value, dict):
+        return {}
+    out = {}
+    if value.get("last_step") in STEPS:
+        out["last_step"] = value["last_step"]
+    for key in ("profiles_answered", "finished"):
+        if isinstance(value.get(key), bool):
+            out[key] = value[key]
+    if isinstance(value.get("skipped"), list):
+        out["skipped"] = [step for step in STEPS if step in value["skipped"]]
+    return out
+
+
+def write_progress(path, changes):
+    """Allowlisted, owner-only, atomic metadata. Its failure never undoes settings."""
+    path = Path(path)
+    if path.is_symlink():
+        raise OSError("Unsafe progress target")
+    out = _progress({**read_progress(path), **changes})
+    fd, name = tempfile.mkstemp(prefix=".onboarding-", dir=path.parent)
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            json.dump(out, stream, separators=(",", ":"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def home_patch(text, selection):
+    """The entire profile/equipment answer, including an explicit empty selection."""
+    people, equipment = selection.get("profiles"), selection.get("appliances")
+    if (
+        not isinstance(people, list)
+        or not all(isinstance(p, str) and p in PROFILES for p in people)
+        or not isinstance(equipment, list)
+        or not all(isinstance(p, str) and p in APPLIANCES for p in equipment)
+    ):
+        raise ConfigError("Choose only the profiles and equipment shown in the form.")
+    text = set_keys(text, "profiles", {key: key in people for key in PROFILES})
+    return set_keys(
+        text, "home", {"appliances": [key for key in APPLIANCES if key in equipment]}
+    )
+
+
+def public_state(cfg, progress, monitor_rows, capabilities):
+    """One explicit browser contract; no path, serial, raw config or exact point."""
+    view = public_view(cfg)
+    road_rows = [{**row, "reason": road_reason(road)} for row, road in zip(view["roads"], cfg.roads)]
+    return {
+        "place": view["place"],
+        "profiles": view["profiles"],
+        "appliances": list(cfg.appliances),
+        "temp_unit": cfg.temp_unit,
+        "roads": road_rows,
+        "distance_rings_m": [roads.PRIMARY_MAX_M, roads.REACH_M, roads.FIND_M],
+        "limits": view["limits"],
+        "progress": _progress(progress),
+        "monitors": monitor_rows,
+        "capabilities": capabilities,
+        "steps": {
+            "location": cfg.place.lat is not None,
+            "profiles": progress.get("profiles_answered", False),
+            "monitors": bool(monitor_rows),
+        },
+    }
+
+
+def road_reason(road):
+    """Explain the actual automatic choice without mislabelling a manual switch."""
+    included = road.selection in ("near_highway", "near_main_road", "calm_highway")
+    if road.selection is None:
+        return 'Your settings include this road in exhaust estimates.' if road.on else 'Reference only.'
+    if road.on != included:
+        return 'Your settings include this road in exhaust estimates.' if road.on else 'Turned off in your settings.'
+    return {
+        'near_highway': 'Highway used for exhaust estimates.',
+        'near_main_road': 'Main road used for exhaust estimates.',
+        'calm_highway': 'Highway used before sunrise in calm air.',
+        'outside_main_range': f'Outside the {roads.PRIMARY_MAX_M} m range for main-road estimates.',
+        'road_limit': f'Reference only: {roads.ROADS_MAX} other roads had priority.',
+    }[road.selection]
+
+
+# Suggestions are short-lived and browser-bound, not household persistence.
+# Keep no cross-browser query cache; a new query replaces that browser's old choices.
+MAX_CANDIDATES = 160  # 32 remembered browsers × five displayed choices
+
+
+class Candidates:
+    def __init__(self):
+        import threading
+
+        self.entries = {}
+        self.lock = threading.Lock()
+
+    def put(self, browser, choices):
+        import secrets
+        import time
+        from place_lookup import CANDIDATE_TTL_SECONDS
+
+        with self.lock:
+            now = time.monotonic()
+            self.entries = {
+                key: item
+                for key, item in self.entries.items()
+                if item[0] != browser and item[1] > now
+            }
+            shown = []
+            for choice in choices:
+                if len(self.entries) >= MAX_CANDIDATES:
+                    break
+                key = secrets.token_urlsafe(24)
+                self.entries[key] = (browser, now + CANDIDATE_TTL_SECONDS, choice)
+                shown.append({"id": key, "label": choice.label})
+            return shown
+
+    def get(self, key, browser, label=None):
+        import time
+
+        if not isinstance(key, str):
+            return None
+        with self.lock:
+            item = self.entries.get(key)
+            if item is None or item[0] != browser or item[1] <= time.monotonic():
+                return None
+            if label is not None and label != item[2].label:
+                return None
+            return item[2]
+
+
+def location_patch(text, place):
+    """A new confirmed place, keeping household/monitors and removing old location-derived facts."""
+    import re
+    import tomllib
+    from config import set_monitor_keys
+    from place_lookup import EXACT_DECIMALS
+
+    raw = tomllib.loads(text)
+    old = raw["place"]
+    previous = (
+        tuple(round(old[k], EXACT_DECIMALS) for k in ("lat", "lon"))
+        if all(type(old.get(k)) in (int, float) for k in ("lat", "lon"))
+        else None
+    )
+    moved = previous != (place.lat, place.lon) or (
+        old.get("country") and old["country"] != place.country
+    )
+    if moved:
+        # Roads and seasonal tables describe the old location, including manually supplied ones.
+        lines, skip = [], False
+        for line in text.splitlines(keepends=True):
+            if re.fullmatch(r"\s*\[\[?[\w.-]+\]\]?\s*(?:#.*)?\n?", line):
+                skip = line.split("#", 1)[0].strip() in (
+                    "[road]",
+                    "[[roads]]",
+                    "[[pollen_seasons]]",
+                )
+            if not skip:
+                lines.append(line)
+        text = "".join(lines)
+    values = {
+        "name": place.name,
+        "lat": place.lat,
+        "lon": place.lon,
+        "timezone": place.timezone,
+        "country": place.country,
+    }
+    if place.country == "US" and place.zip:
+        values["pollen_zip"] = place.zip
+    if place.region:
+        values["region"] = place.region
+    text = set_monitor_keys(
+        text,
+        {"place": {key: None for key in ("pollen_zip", "region") if key not in values}},
+    )
+    text = set_keys(text, "place", values)
+    sources = raw.get("sources") or {}
+    if moved and isinstance(sources.get("outdoor_from"), int):
+        text = set_keys(
+            text,
+            "sources",
+            {
+                "outdoor_from": "area"
+                if old.get("indoor") and not old.get("outdoor")
+                else None
+            },
+        )
+    elif (
+        old.get("indoor") and not old.get("outdoor") and not sources.get("outdoor_from")
+    ):
+        text = set_keys(text, "sources", {"outdoor_from": "area"})
+    if place.country != "US":
+        text = set_keys(text, "sources", {"smoke": False})
+    if "temp_unit" not in (raw.get("home") or {}):
+        text = set_keys(
+            text, "home", {"temp_unit": "F" if place.country == "US" else "C"}
+        )
+    return text

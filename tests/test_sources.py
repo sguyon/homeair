@@ -51,9 +51,9 @@ def test_smoke_off_in_config(monkeypatch, client, use_config):
 
 
 def test_smoke_on_is_ok_when_checked_error_when_not(monkeypatch, client):
-    monkeypatch.setattr(sources, "smoke_status", lambda: {"checked": True, "detected": False, "density": None, "date": "2026-11-08"})
+    monkeypatch.setattr(sources, "smoke_status", lambda *args: {"checked": True, "detected": False, "density": None, "date": "2026-11-08"})
     assert status(client)["smoke"] == "ok"
-    monkeypatch.setattr(sources, "smoke_status", lambda: {"checked": False, "detected": False, "density": None, "date": None})
+    monkeypatch.setattr(sources, "smoke_status", lambda *args: {"checked": False, "detected": False, "density": None, "date": None})
     assert status(client)["smoke"] == "error"
 
 

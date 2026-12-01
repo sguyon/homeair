@@ -29,7 +29,12 @@ DENVER = (39.7403115, -104.9753154)
 
 
 def osm(lat, lon, name="", category="building", **address):
-    return {"lat": str(lat), "lon": str(lon), "category": category, "name": name, "address": address}
+    # Public fixtures now have Photon's actual GeoJSON shape.
+    props={"name":name,"osm_key":category,"countrycode":address.get('country_code','').upper(),
+           "country":address.get('country'),"city":address.get('city'),"state":address.get('state'),
+           "district":address.get('suburb') or address.get('city_district'),
+           "housenumber":address.get('house_number'),"street":address.get('road'),"postcode":address.get('postcode')}
+    return {"type":"Feature","geometry":{"type":"Point","coordinates":[lon,lat]},"properties":props}
 
 
 US = {"country": "United States", "country_code": "us"}
@@ -78,11 +83,11 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setattr(setup.publicmap, "fetch_area", lambda *a, **k: [])
     monkeypatch.setattr(setup.check_config.publicmap, "fetch_area", lambda *a, **k: [])
     def geo(url, params):
-        if url == setup.NOMINATIM_SEARCH:
-            return OGDEN
-        if url == setup.NOMINATIM_REVERSE:
-            return OGDEN[0]
-        assert url == setup.OPEN_METEO_FORECAST
+        if url == setup.place_lookup.SEARCH_URL:
+            return {"features":OGDEN}
+        if url == setup.place_lookup.REVERSE_URL:
+            return {"features":OGDEN}
+        assert url == setup.place_lookup.TIMEZONE_URL
         return {"timezone": "America/Denver"}
     monkeypatch.setattr(setup, "http_get_json", geo)
     return tmp_path
@@ -145,8 +150,8 @@ def test_without_a_token_the_address_goes_into_the_wifi_config(root, capsys):
     assert code == 0, out
     cfg = written(root)
     assert cfg["place"]["indoor_serial"] == IN_SERIAL and cfg["profiles"]["runner"] is True
-    assert cfg["place"]["lat"] == round(float(OGDEN[0]["lat"]), setup.EXACT_DECIMALS)
-    assert home(root).place.lat == round(float(OGDEN[0]["lat"]), 2)   # what leaves the computer and shows on the page
+    assert cfg["place"]["lat"] == round(OGDEN[0]["geometry"]["coordinates"][1], setup.EXACT_DECIMALS)
+    assert home(root).place.lat == round(OGDEN[0]["geometry"]["coordinates"][1], 2)   # what leaves the computer and shows on the page
     code, out = run(root, capsys, "--profiles", "none", env={})
     assert code == 0 and written(root)["place"]["name"] == cfg["place"]["name"]   # profiles alone keep the place
     assert written(root)["profiles"]["runner"] is False
@@ -170,7 +175,7 @@ def test_small_config_defaults_and_single_resolution(root, monkeypatch, capsys):
     monkeypatch.setattr(setup, "account_rows", lambda token: calls.append(token) or [INDOOR])
     code, out = run(root, capsys, "--address", "Ogden Theatre, Denver", "--profiles", "sinus,runner")
     assert code == 0, out
-    assert [u for u, p in seen] == [setup.NOMINATIM_SEARCH, setup.OPEN_METEO_FORECAST]
+    assert [u for u, p in seen] == [setup.place_lookup.SEARCH_URL, setup.place_lookup.TIMEZONE_URL]
     assert seen[0][1]["q"] == "Ogden Theatre, Denver"
     assert seen[1][1] == {"latitude": 39.74, "longitude": -104.98, "timezone": "auto", "forecast_days": 1}
     assert calls == [TOKEN]  # discovery and the live check share one account reading
@@ -327,7 +332,7 @@ def test_a_config_that_isnt_toml_is_one_plain_line(root, capsys, monitors, calls
                                                                      (BACK_BAY, "US", True, "02116", "Back Bay", "F")])
 def test_geographic_corrections(root, monkeypatch, capsys, results, country, smoke, zip_code, name, unit):
     def geo(url, params):
-        return results if url == setup.NOMINATIM_SEARCH else {"timezone": "Europe/Paris" if country == "FR" else "America/New_York"}
+        return {"features":results} if url == setup.place_lookup.SEARCH_URL else {"timezone": "Europe/Paris" if country == "FR" else "America/New_York"}
     monkeypatch.setattr(setup, "http_get_json", geo)
     code, out = run(root, capsys, "--address", name)
     assert code == 0, out
@@ -337,13 +342,14 @@ def test_geographic_corrections(root, monkeypatch, capsys, results, country, smo
     assert cfg.temp_unit == unit and f"Temperatures in °{unit}" in out
 
 
-def test_one_nominatim_request_with_user_agent_and_no_second_geocoder(root, monkeypatch, capsys):
+def test_one_photon_request_with_user_agent_and_no_second_geocoder(root, monkeypatch, capsys):
     seen = []
     class Reply:
-        def raise_for_status(self):
+        status_code = 200
+        def iter_content(self,size):
+            yield b'{"features":[]}'
+        def close(self):
             pass
-        def json(self):
-            return []
     def get(url, **kwargs):
         seen.append((url, kwargs))
         return Reply()
@@ -351,7 +357,7 @@ def test_one_nominatim_request_with_user_agent_and_no_second_geocoder(root, monk
     monkeypatch.setattr(setup, "http_get_json", ORIGINAL_HTTP_GET)
     code, out = run(root, capsys, "--address", "Missing place")
     assert code == 1 and "Couldn't find that address" in out
-    assert len(seen) == 1 and seen[0][0] == setup.NOMINATIM_SEARCH
+    assert len(seen) == 1 and seen[0][0] == setup.place_lookup.SEARCH_URL
     assert seen[0][1]["headers"]["User-Agent"] == setup.USER_AGENT and setup.USER_AGENT.startswith("HomeAir/")
 
 
@@ -489,7 +495,7 @@ def test_lookup_corrections_are_validated(root, capsys, args, words):
 
 
 def test_ambiguous_places_still_require_city(root, monkeypatch, capsys):
-    monkeypatch.setattr(setup, "http_get_json", lambda *a: TWO_STATES)
+    monkeypatch.setattr(setup, "http_get_json", lambda *a: {"features":TWO_STATES})
     code, out = run(root, capsys, "--address", "Logan Square")
     assert code == 1 and "Several places match" in out and "Illinois" in out and "Pennsylvania" in out
 
@@ -501,7 +507,7 @@ def test_geocoder_outage_is_plain_and_does_not_fall_back(root, monkeypatch, caps
         raise requests.ConnectionError("down")
     monkeypatch.setattr(setup, "http_get_json", down)
     code, out = run(root, capsys, "--address", "Denver")
-    assert code == 1 and "Couldn't reach OpenStreetMap" in out and calls == [setup.NOMINATIM_SEARCH]
+    assert code == 1 and "The location service did not answer" in out and calls == [setup.place_lookup.SEARCH_URL]
 
 
 @pytest.mark.parametrize("rows,token,expected,words", [

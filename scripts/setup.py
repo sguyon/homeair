@@ -19,7 +19,6 @@ import sys
 import time
 import tomllib
 import urllib.parse
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -38,33 +37,21 @@ import localnet
 import phrases
 import publicmap
 import road_data
+import place_lookup
 import sources  # installs the request-log filter that hides query credentials
 import token_setup
 from config import (ENV_FILE_MODE, PLACE_DECIMALS, PROFILES, ConfigError, defines,
                     env_key, load_config, parse_dotenv, public_view, write_env_key)
 
 from road_data import EXACT_DECIMALS
-from upstream import USER_AGENT  # Nominatim requires an identifying User-Agent: the app's, HomeAir/<version>.
-# HOMEAIR_LOOKUP_BASE (tests and rehearse only, like AIRGRADIENT_API_BASE): one local server answering both lookups.
-LOOKUP_BASE = os.environ.get("HOMEAIR_LOOKUP_BASE", "").rstrip("/")
-NOMINATIM_SEARCH = f"{LOOKUP_BASE}/search" if LOOKUP_BASE else "https://nominatim.openstreetmap.org/search"
-NOMINATIM_REVERSE = f"{LOOKUP_BASE}/reverse" if LOOKUP_BASE else "https://nominatim.openstreetmap.org/reverse"
-OPEN_METEO_FORECAST = f"{LOOKUP_BASE}/v1/forecast" if LOOKUP_BASE else "https://api.open-meteo.com/v1/forecast"  # timezone=auto resolves a point's timezone.
-LOOKUP_RESULTS = 3  # matches: enough to catch a name shared by different states.
-AMBIGUOUS_SHOWN = 3  # matches shown when a place needs its city or state.
-LOOKUP_TIMEOUT = 15  # seconds per place or timezone request.
+from upstream import USER_AGENT
+LOOKUP_TIMEOUT = 15  # seconds for account and app-health checks; geocoding has its own bounded timeout.
 PLACE_HALF_CELL_DEG = 10 ** -PLACE_DECIMALS / 2  # degrees: half the rounded place's 0.01° cell, for its worst-case shift
 PUBLIC_AREA_MARGIN_KM = 1  # km: keep the existing public-map box margin beyond AREA_KM
 PUBLIC_ROUNDING_MARGIN_KM = 0.05  # km: extra beyond the half-cell diagonal for box precision and latitude variation
 LIVE_RETRY_SECONDS = 10  # --live keeps trying this long when the page doesn't answer yet: an app started a moment ago (a Codex run checked 5 times too early).
 LIVE_TIMEOUT = 30  # seconds: a running page may be waiting on its outside sources.
 DEFAULT_PORT = 5555  # server.py's local port without PORT.
-AREA_CATEGORIES = ("place", "boundary")  # Nominatim's area names, rather than buildings or streets.
-DISTRICT_KEYS = ("suburb", "city_district", "borough", "quarter")  # district before city for a street lookup.
-CITY_KEYS = ("city", "town", "village", "hamlet")
-NORTHEAST = {"CT": "Connecticut", "ME": "Maine", "MA": "Massachusetts", "NH": "New Hampshire", "RI": "Rhode Island",
-             "VT": "Vermont", "NY": "New York", "NJ": "New Jersey", "PA": "Pennsylvania"}  # normalize known state codes.
-NOT_FOUND = "Couldn't find that address. Try a nearby landmark with its city, or pass --lat and --lon from a map app."
 KEY_NAMES = ("AIRGRADIENT_TOKEN", "GOOGLE_POLLEN_API_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY")  # the only keys transferred to Railway.
 STATUS_TIMEOUT = 15  # seconds for --status's one readings request: AirGradient took 7 s to connect on 2026-11-13, and 5 s read that as a refused token.
 RUN = "scripts/run.sh"  # how ./homeair runs every script: uv, else installing uv, else Python 3.11+ (the uv ladder).
@@ -110,133 +97,25 @@ class SetupError(Exception):
 
 
 def http_get_json(url, params):
-    """One GET with the app's User-Agent. Raises on no answer or an HTTP error."""
-    r = requests.get(url, params=params, headers={"User-Agent": USER_AGENT}, timeout=LOOKUP_TIMEOUT)
-    r.raise_for_status()
-    return r.json()
+    return place_lookup.http_get_json(url, params)
 
 
-@dataclass
-class Place:
-    lat: float
-    lon: float
-    name: str | None   # None: OpenStreetMap gave no area or city; resolve_place asks for --name
-    found_by: str
-    words: str   # what was found, for the user to catch a wrong match: no house number, no street
-    country: str | None = None   # ISO code, upper case
-    state: str | None = None   # a US state's code for the northeast, else its name
-    zip: str | None = None
-    region: str | None = None
-    timezone: str | None = None
-
-
-def _uniq(parts):
-    out = []
-    for p in parts:
-        p = str(p or "").strip()
-        if p and p.casefold() not in (o.casefold() for o in out):
-            out.append(p)
-    return out
-
-
-def _us_state(code_or_name):
-    """A US state as its two-letter code when it's in NORTHEAST, else as given."""
-    s = str(code_or_name or "").strip()
-    if s.upper().startswith("US-"):
-        s = s[3:]
-    for code, name in NORTHEAST.items():
-        if s.upper() == code or s.casefold() == name.casefold():
-            return code
-    return s or None
-
-
-def _zip5(code):
-    m = re.match(r"^(\d{5})(-\d{4})?$", str(code or "").strip())
-    return m.group(1) if m else None
-
-
-def _osm_city(a):
-    return next((a[k] for k in CITY_KEYS if a.get(k)), None)
-
-
-def _osm_state(a):
-    return a.get("ISO3166-2-lvl4") or a.get("state")
-
-
-def _osm_words(r):
-    a = r.get("address") or {}
-    return ", ".join(_uniq([r.get("name"), a.get("neighbourhood"), *(a.get(k) for k in DISTRICT_KEYS), _osm_city(a),
-                            a.get("state"), str(a.get("country_code") or "").upper()]))
-
-
-def _first_words(text):
-    return text.split(",")[0].strip()
-
-
-def osm_name(results, text):
-    """Decided 4: the user's own words when they named an area ("Logan Square"); after a street address or a building,
-    OpenStreetMap's district or suburb, else the city, never its smallest area."""
-    first = _first_words(text)
-    for r in results if first else []:
-        cat = r.get("category") or r.get("class")
-        if cat in AREA_CATEGORIES and str(r.get("name") or "").casefold() == first.casefold():
-            return r["name"]
-    a = results[0].get("address") or {}
-    for keys in (DISTRICT_KEYS, CITY_KEYS, ("neighbourhood", "county")):
-        found = next((a[k] for k in keys if a.get(k)), None)
-        if found:
-            return found
-    return None   # never the user's own text: it could be a street address, which would end up in config.toml
-
-
-def place_from_osm(results, text, found_by="OpenStreetMap"):
-    groups = []
-    for r in results:
-        a = r.get("address") or {}
-        g = (str(a.get("country_code") or "").upper(), str(_osm_state(a) or ""))
-        if g not in [x[0] for x in groups]:
-            groups.append((g, r))
-    if len(groups) > 1:
-        raise SetupError(ambiguous([_osm_words(r) for _, r in groups]))
-    r, a = results[0], results[0].get("address") or {}
-    country = str(a.get("country_code") or "").upper() or None
-    return Place(lat=round(float(r["lat"]), EXACT_DECIMALS), lon=round(float(r["lon"]), EXACT_DECIMALS),
-                 name=osm_name(results, text) if text else osm_name([r], ""), found_by=found_by, words=_osm_words(r),
-                 country=country, state=_us_state(_osm_state(a)) if country == "US" else None,
-                 zip=_zip5(a.get("postcode")) if country == "US" else None, region=_osm_city(a))
-
-
-def ambiguous(words):
-    shown = "\n".join(f"  {i}) {w}" for i, w in enumerate(words[:AMBIGUOUS_SHOWN], 1))
-    return (f"Several places match, in different states or countries:\n{shown}\n"
-            "Ask the user which one, then add its city or state to --address (e.g. \"Logan Square, Chicago\").")
+Place = place_lookup.ResolvedPlace
+_zip5 = place_lookup.zip5
 
 
 def find_address(text, get=None):
-    get = get or http_get_json
     try:
-        results = get(NOMINATIM_SEARCH, {"q": text, "format": "jsonv2", "addressdetails": 1,
-                                         "limit": LOOKUP_RESULTS, "accept-language": "en"})
-    except (requests.RequestException, ValueError):
-        raise SetupError("Couldn't reach OpenStreetMap. Check the internet connection and run the command again.") from None
-    results = [r for r in results if isinstance(r, dict) and r.get("lat") and r.get("lon")] if isinstance(results, list) else []
-    if not results:
-        raise SetupError(NOT_FOUND)
-    return place_from_osm(results, text)
+        return place_lookup.resolve_address(text, get=get or http_get_json, timezone=False)
+    except place_lookup.LookupError as error:
+        raise SetupError(str(error)) from None
 
 
 def find_coordinates(lat, lon, get=None):
-    """The area around coordinates the user gave (one Nominatim reverse lookup), for the name, country and ZIP."""
-    get = get or http_get_json
     try:
-        r = get(NOMINATIM_REVERSE, {"lat": lat, "lon": lon, "format": "jsonv2", "addressdetails": 1, "accept-language": "en"})
-    except (requests.RequestException, ValueError):
-        r = None
-    if not isinstance(r, dict) or not r.get("address"):
-        raise SetupError("Couldn't look up the area around these coordinates (OpenStreetMap didn't answer). "
-                         "Run the command again, or pass --address.")
-    r = {**r, "lat": lat, "lon": lon, "name": ""}
-    return place_from_osm([r], "", found_by="OpenStreetMap, from your coordinates")
+        return place_lookup.resolve_coordinates(lat, lon, get=get or http_get_json, timezone=False)
+    except place_lookup.LookupError as error:
+        raise SetupError(str(error)) from None
 
 
 def valid_timezone(name):
@@ -248,17 +127,11 @@ def valid_timezone(name):
 
 
 def timezone_at(lat, lon, get=None):
-    get = get or http_get_json
     try:
-        tz = get(OPEN_METEO_FORECAST, {"latitude": round(lat, PLACE_DECIMALS), "longitude": round(lon, PLACE_DECIMALS),
-                                      "timezone": "auto", "forecast_days": 1}).get("timezone")
-    except (requests.RequestException, ValueError, AttributeError):
-        tz = None
-    if not valid_timezone(tz):
+        return place_lookup.timezone_at(lat, lon, get=get or http_get_json)
+    except place_lookup.LookupError:
         raise SetupError("Couldn't get the timezone from Open-Meteo. Run the command again, or pass --timezone "
-                         "(an IANA name, like America/Chicago).")
-    return tz
-
+                         "(an IANA name, like America/Chicago).") from None
 
 
 def resolve_place(args, get=None):
@@ -267,6 +140,7 @@ def resolve_place(args, get=None):
     if args.lat is not None and not (-90 <= args.lat <= 90 and -180 <= args.lon <= 180):
         raise SetupError("--lat is between -90 and 90, --lon between -180 and 180.", 2)
     if args.address:
+        print("Location lookup sends your entered text to komoot’s Photon service. You can use an address or a landmark.")
         place = find_address(args.address.strip(), get)
         if args.lat is not None:   # the user's coordinates win over the lookup's
             place.lat, place.lon = round(args.lat, EXACT_DECIMALS), round(args.lon, EXACT_DECIMALS)

@@ -61,3 +61,7 @@ PRODUCT.md
 /local-addresses.json
 # the road data downloaded for this home (road_data.py)
 /road-data/
+
+# Local setup workflow metadata; never included in a hosted export
+/onboarding-state.json
+/.onboarding-*

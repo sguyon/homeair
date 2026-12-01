@@ -257,7 +257,8 @@ def test_monitor_data_is_cached_per_monitor(c, net, demo):
     assert not [u for u in net["calls"] if u.endswith("/measurements/current/area")]   # no area call for a page
     c.get(f"/api/context?monitor={BANGKOK}")
     assert len([u for u in net["calls"] if "api.open-meteo.com/v1/forecast" in u]) == 2
-    assert {f"wx:m{ROOF}", f"aq:m{ROOF}", f"wx:m{BANGKOK}", f"ag:place:{ROOF}", f"ag:now:{ROOF}"} <= set(sources._cache)
+    roof, bangkok = (public.here_of(publicmap.find(WORLD, mid)) for mid in (ROOF, BANGKOK))
+    assert {sources._cache_key("wx",roof), sources._cache_key("aq",roof), sources._cache_key("wx",bangkok), f"ag:place:{ROOF}", f"ag:now:{ROOF}"} <= set(sources._cache)
     assert "wx" not in sources._cache   # the home's key stays untouched
 
 
@@ -353,7 +354,8 @@ def test_monitor_smoke_keeps_its_own_ttl(c, net, demo, monkeypatch):
         return real(key, fetch, **kw)
     monkeypatch.setitem(demo.demo_data._REAL, "cached", spy)
     c.get(f"/api/context?monitor={ROOF}")
-    assert seen[f"wx:m{ROOF}"] == public.MONITOR_TTL and seen[f"aq:m{ROOF}"] == public.MONITOR_TTL
+    roof = public.here_of(publicmap.find(WORLD, ROOF))
+    assert seen[sources._cache_key("wx",roof)] == public.MONITOR_TTL and seen[sources._cache_key("aq",roof)] == public.MONITOR_TTL
     assert seen["smoke"] == 1800 and not any(k.startswith("smoke:") for k in seen)   # one key for every monitor
 
 
@@ -785,7 +787,8 @@ def test_monitor_upstreams_keep_to_the_request_budget(c, net, demo, monkeypatch)
     monkeypatch.setattr(public, "REQUEST_BUDGET", 2.5 * public.MONITOR_WAIT)   # room for two and a half waits
     ctx = c.get(f"/api/context?monitor={ROOF}")
     assert ctx.status_code == 200 and ctx.get_json()["weather"]["temperature"] is None
-    assert set(waits) == {f"wx:m{ROOF}", f"aq:m{ROOF}", "smoke"}
+    roof = public.here_of(publicmap.find(WORLD, ROOF))
+    assert set(waits) == {sources._cache_key("wx",roof), sources._cache_key("aq",roof), "smoke"}
     assert max(waits.values()) <= public.MONITOR_WAIT and clock[0] <= public.REQUEST_BUDGET
     assert sorted(waits.values()) == [0.5 * public.MONITOR_WAIT, public.MONITOR_WAIT, public.MONITOR_WAIT]
 

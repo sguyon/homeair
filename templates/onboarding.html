@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Set up Home Air</title>
+<link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/onboarding.css">
+<script>
+try { var theme = localStorage.getItem('aq-theme'); } catch (_) {}
+document.documentElement.dataset.theme = theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+</script>
+</head>
+<body class="setup-page">
+<main class="setup-shell" id="onboarding">
+  <header class="setup-brand">
+    <a class="setup-logo site is-stale" href="/" aria-label="Home Air dashboard"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><mask id="setup-logo-mask"><path d="M13.8 3.2Q16 1.4 18.2 3.2L30.1 12.8Q31 13.5 31 14.7V25Q31 31 25 31H7Q1 31 1 25V14.7Q1 13.5 1.9 12.8Z" fill="#fff"/><path d="M0 17.5h32M16 17.5v15" stroke="#000" stroke-width="2.6"/></mask><g mask="url(#setup-logo-mask)"><rect class="lg-house" width="32" height="32"/><rect class="lg-roof" width="32" height="17.5"/><path class="lg-glow" d="M8.6 16.2A7.4 7.4 0 0 1 23.4 16.2Z"/><path class="lg-dot" d="M11.6 16.2A4.4 4.4 0 0 1 20.4 16.2Z"/></g></svg><span>Home Air</span></a>
+    <button type="button" class="setup-secondary" id="setup-skip">Skip</button>
+  </header>
+  <nav aria-label="Setup progress"><ol class="setup-progress">
+    <li data-step="location"><button type="button" data-open-step="location"><span class="setup-track"></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="/static/icons/profiles.svg#i-pin"/></svg>Location</span></button></li>
+    <li data-step="profiles"><button type="button" data-open-step="profiles"><span class="setup-track"></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.9M9 6a3 3 0 1 1 0 6 3 3 0 0 1 0-6ZM17 6a3 3 0 0 1 0 6"/></svg>Profiles</span></button></li>
+    <li data-step="monitors"><button type="button" data-open-step="monitors"><span class="setup-track"></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 7h10M7 10h10"/><circle cx="12" cy="16" r="1"/></svg>Monitors</span></button></li>
+  </ol></nav>
+  {% if not state.capabilities.edit %}<p class="setup-readonly" role="note">{% if demo %}This is a demo. Run <code>./homeair setup</code> on your computer to set up your home.{% else %}Open Home Air at localhost on the computer where it runs to change settings.{% endif %}</p>{% endif %}
+  <p id="setup-notice" class="setup-notice" role="status" hidden></p>
+  <section id="step-location" class="setup-step" aria-labelledby="location-title">
+    <div class="setup-heading"><h1 id="location-title" tabindex="-1">Where is your home located?</h1><p>See local air, weather and nearby roads. Use an address or landmark, such as Times Square, New York.</p></div>
+    <form id="location-form" novalidate>
+      <label class="vh" for="location-query">Address, neighborhood or landmark</label>
+      <div class="setup-search">
+        <div class="setup-combobox"><input id="location-query" name="address" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="location-options" aria-describedby="location-privacy" autocomplete="off" maxlength="300" placeholder="e.g. 1475 Broadway, New York"{% if not state.capabilities.edit %} disabled{% endif %}>
+        <ul role="listbox" id="location-options" hidden></ul></div>
+        <button class="setup-primary" id="location-find" type="submit"{% if not state.capabilities.edit %} disabled{% endif %}>Find</button>
+      </div>
+    </form>
+    <div class="setup-location-ways"><button type="button" class="setup-link" id="location-device"{% if not state.capabilities.edit %} disabled{% endif %}><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="/static/icons/profiles.svg#i-pin"/></svg>Use my location</button><button type="button" class="setup-link" id="location-restore" hidden>Use saved location</button></div>
+    <p id="location-error" class="setup-error" role="alert" hidden></p><p id="location-search-status" class="vh" role="status" aria-live="polite"></p>
+    <figure class="setup-map-wrap"><div id="nb-map" role="region" aria-label="Map around your selected area"></div><figcaption id="location-map-note">Choose a place to see your neighborhood.</figcaption></figure>
+    <div id="location-reveal" class="setup-reveal" hidden><div><strong id="location-phase"></strong><p id="location-fact"></p></div><div class="setup-reveal-actions"><button type="button" class="setup-link" id="location-pause">Pause</button><button type="button" class="setup-link" id="location-animation-skip">Skip animation</button></div></div>
+    <div id="location-result" class="setup-location-result" hidden><div><h2 id="location-result-title"></h2><p id="location-result-copy"></p></div><button type="button" class="setup-link" id="location-replay">Replay</button></div>
+    <ul id="location-roads" class="setup-road-list" hidden></ul>
+    <details class="setup-privacy"><summary id="location-privacy"><span><strong>How your location is used</strong><span>Search text is sent as you type.</span></span></summary><div>Exact coordinates are saved locally and shown only on the local setup map. “Use my location” rounds coordinates to about 1 km before looking up your area; weather, pollen, map requests, time zone lookup and hosted Home Air use the same rounded coordinates.</div></details>
+    <footer class="setup-actions"><button type="button" class="setup-primary" id="location-next" hidden>Next</button></footer>
+  </section>
+  <section id="step-profiles" class="setup-step" aria-labelledby="profiles-title" hidden><div class="setup-heading"><h1 id="profiles-title" tabindex="-1">Which profiles match your home?</h1><p>Profiles adjust the limits and actions for the people who live here.</p></div><form id="profiles-form"><div id="profile-choices"></div><fieldset class="setup-equipment"><legend>Equipment</legend><p>Equipment choices guide drying actions and identify gas cooking as a possible particle source.</p><div id="equipment-choices"></div></fieldset><p id="profiles-error" role="alert" class="setup-error" hidden></p><footer class="setup-actions"><button type="submit" class="setup-primary"{% if not state.capabilities.edit %} disabled{% endif %}>Next</button></footer></form></section>
+  <section id="step-monitors" class="setup-step" aria-labelledby="monitors-title" hidden><div class="setup-heading"><h1 id="monitors-title" tabindex="-1">Your monitors</h1><p id="monitors-introduction"></p></div><div id="setup-monitors"></div><div id="setup-cloud"></div></section>
+  <noscript><p>Setup needs JavaScript. Your existing settings are kept. <a href="/">Open Home Air</a> or run <code>./homeair setup</code> with your agent.</p></noscript>
+</main>
+<script id="setup-state" type="application/json">{{ state|tojson }}</script>
+<script>var APP=JSON.parse(document.getElementById('setup-state').textContent);var PM_FINE=APP.limits.pm;var $=id=>document.getElementById(id);var apiUrl=path=>path;var onVisible=(element,callback)=>callback();</script>
+<script src="/static/home.js"></script><script src="/static/map.js"></script><script src="/static/onboarding.js"></script><script src="/static/onboarding-location.js"></script>
+</body></html>

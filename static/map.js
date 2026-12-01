@@ -11,14 +11,18 @@ var NBMAP = (() => {
   // the neighborhood scale the map always opened at (ZOOM_PHONE under 600 px wide, ZOOM_WIDE above)
   const FIT_NEAREST = 6, FIT_PAD = 40, FIT_MIN_ZOOM = 10.5;
   const ZOOM_PHONE = 12.1, ZOOM_WIDE = 12.7, PHONE_PX = 600;
+  // Geodesic display rings: metres on a spherical Earth; rule distances come from the server.
+  const EARTH_RADIUS_M = 6371000, RING_SEGMENTS = 96;
   // the shown monitor's label: "You", or "This monitor" on a public monitor's page (not on an unknown monitor's, {id, error},
   // which shows the default sample instead)
   const YOU = selfWords(!!(APP.public && !APP.public.error)).map;
-  // Every listed road has visible geometry; `on` controls the stronger line and exhaust only.
-  // Keep config order so a name in Around you and its map route always refer to the same road.
+  // Setup lists every road with a matching map key. The dashboard keeps its followed-road view.
+  // Config order keeps the displayed name and route index together on both pages.
   const roadList = () => APP.public && !APP.public.error ? [] : APP.roads || (APP.road ? [{ ...APP.road, on: true }] : []);
-  const routeKey = (road, i) => `${i}:${road.key || road.name}`;
+  const routeKey = (road, i) => `${APP.place.lat},${APP.place.lon}:${i}:${road.key || road.name}`;
   const routes = new Map();
+  const pendingRoutes = new Map();
+  let routePlace = '';
   // The plume image: FRAME_KM around home, CANVAS_PX square (half on a phone: 8 m a pixel is enough at its zoom, and it
   // keeps the three working canvases near 4 MB each). Each road's exhaust is STEPS areas from the road to 1/STEPS,
   // 2/STEPS … of its reach (/api/context's reach_m: 500 m by day, 2 km in calm air before sunrise), each at STEP_ALPHA,
@@ -30,13 +34,14 @@ var NBMAP = (() => {
   // On the dark map the carried-away haze mixes toward a lighter grey, a little stronger: grey 150 at 0.55 nearly vanishes on near-black.
   // NEAR_KM: in light wind the exhaust stays near the road: a haze this far on each side, blurred like a plume.
   const NEAR_KM = .1;
+  const EMPTY_PLUME_PX = 1; // A transparent placeholder needs no full-size canvases before wind is available.
   const TAIL_TO = { day: 1.6, calm: 1.5 }, AWAY = { light: .55, dark: .8 }, AWAY_GREY = .55, AWAY_BLUR = 2, GREY = { light: 150, dark: 200 };
   // The map's exhaust colour, from the live sky's (--air-exhaust-map): the same hue, saturation × MAP_SAT_X (at most
   // MAP_SAT_MAX, bolder without turning neon), lightness per theme for contrast on the base map (MAP_LIGHT: about 2.5:1
   // on the light map's land at the road, 4.5:1 on the dark one). PLUME_FALLBACK: LA's tan, before the sky sets a colour.
   const MAP_SAT_X = 2.2, MAP_SAT_MAX = .75, MAP_LIGHT = { light: .42, dark: .6 }, PLUME_FALLBACK = 'rgb(179 159 129)';
   const KM_PER_DEG = 111.1; // km per latitude degree, sufficient for a neighborhood drawing.
-  let map = null, data = null, hoverId = null, loading = null;
+  let map = null, data = null, hoverId = null, loading = null, setupView = null, detailPhase = 2;
   const fc = f => ({ type: 'FeatureCollection', features: f });
   const pmLabel = v => (Math.round(v * 10) / 10 >= 10 ? String(Math.round(v)) : v.toFixed(1));   // as the table writes it (app.js pmNum)
   // the nearby monitors' dots, on the corrected PM2.5 like the table (nbPm, home.js)
@@ -70,21 +75,29 @@ var NBMAP = (() => {
   }
   const skyColour = () => (getComputedStyle(document.documentElement).getPropertyValue('--air-exhaust-map') || '').trim() || PLUME_FALLBACK;
   async function loadRoutes() {
+    const place = `${APP.place.lat},${APP.place.lon}`;
+    if (place !== routePlace) { routes.clear(); routePlace = place; }
     await Promise.all(roadList().map(async (road, i) => {
       const key = routeKey(road, i);
-      if (routes.has(key)) return;
-      try {
-        const response = await fetch(apiUrl(`/api/road/route?i=${i}`));
-        if (!response.ok) return;
-        const points = await response.json();
-        if (!Array.isArray(points) || !points.length) return;
-        const lines = typeof points[0][0] === 'number' ? [points] : points;
-        routes.set(key, lines.filter(line => line.length > 1));
-      } catch { /* A missing route leaves the road named in Around you. */ }
+      if ((!setupView && !road.on) || routes.has(key)) return;
+      if (pendingRoutes.has(key)) return pendingRoutes.get(key);
+      const job = (async () => {
+        try {
+          const response = await fetch(apiUrl(`/api/road/route?i=${i}`));
+          if (!response.ok) return;
+          const points = await response.json();
+          if (!Array.isArray(points) || !points.length) return;
+          const lines = typeof points[0][0] === 'number' ? [points] : points;
+          if (place === routePlace) routes.set(key, lines.filter(line => line.length > 1));
+        } catch { /* A missing route leaves the road named in Around you. */ }
+        finally { pendingRoutes.delete(key); }
+      })();
+      pendingRoutes.set(key, job);
+      return job;
     }));
   }
   function roadFeatures() {
-    return fc(roadList().flatMap((road, i) => (routes.get(routeKey(road, i)) || []).map(line => ({
+    return fc(roadList().flatMap((road, i) => (!setupView && !road.on) ? [] : (routes.get(routeKey(road, i)) || []).map(line => ({
       type: 'Feature', properties: { name: road.name.replace(/^the /, ''), followed: !!road.on }, geometry: { type: 'LineString', coordinates: line }
     }))));
   }
@@ -99,14 +112,15 @@ var NBMAP = (() => {
     const sig = JSON.stringify([data.wind, flags, colour, [...routes.keys()]]);
     if (sig === painted && canvas) return false;
     painted = sig;
-    const px_ = $('nb-map').clientWidth < PHONE_PX ? CANVAS_PX.phone : CANVAS_PX.wide;
+    const px_ = data.wind == null ? EMPTY_PLUME_PX : $('nb-map').clientWidth < PHONE_PX ? CANVAS_PX.phone : CANVAS_PX.wide;
     if (!canvas || canvas.width !== px_) {
       const make = () => Object.assign(document.createElement('canvas'), { width: px_, height: px_ });
       canvas = make(); work = { band: make(), acc: make(), tint: make() };
     }
     const N = canvas.width, ctx = canvas.getContext('2d'), b = work.band.getContext('2d'), A = work.acc.getContext('2d'), t = work.tint.getContext('2d');
     ctx.clearRect(0, 0, N, N);
-    const lat = APP.place.lat, lon = APP.place.lon, kLat = 1 / KM_PER_DEG, kLon = kLat / Math.cos(lat * Math.PI / 180), half = FRAME_KM / 2;
+    const lat = setupView ? setupView.center[1] : APP.place.lat, lon = setupView ? setupView.center[0] : APP.place.lon;
+    const kLat = 1 / KM_PER_DEG, kLon = kLat / Math.cos(lat * Math.PI / 180), half = FRAME_KM / 2;
     frame = { w: lon - half * kLon, e: lon + half * kLon, n: lat + half * kLat, s: lat - half * kLat };
     if (data.wind == null) return true;
     const px = ([lo, la]) => [(lo - frame.w) / (frame.e - frame.w) * N, (frame.n - la) / (frame.n - frame.s) * N];
@@ -167,7 +181,7 @@ var NBMAP = (() => {
     map.addLayer({ id: 'roads-listed', type: 'line', source: 'bqe', filter: ['==', ['get', 'followed'], false],
       paint: { 'line-color': css('--soft'), 'line-width': 2.5, 'line-dasharray': [2, 2] }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
     map.addLayer({ id: 'bqe', type: 'line', source: 'bqe', filter: ['==', ['get', 'followed'], true],
-      paint: { 'line-color': css('--accent'), 'line-width': 4 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
+      paint: { 'line-color': css(setupView ? '--accent' : '--muted'), 'line-width': 4 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
     map.addSource('mons', { type: 'geojson', data: monitors() });
     map.addLayer({ id: 'mons', type: 'circle', source: 'mons', paint: {
       'circle-radius': ['+', 6, ['min', 10, ['*', ['get', 'pm'], .9]]],
@@ -186,21 +200,61 @@ var NBMAP = (() => {
     // each road's short name ("BQE"), above the monitors' dots so they never cover it
     map.addLayer({ id: 'bqe-label', type: 'symbol', source: 'bqe', layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-size': 12, 'text-font': ['Noto Sans Bold'], 'symbol-spacing': 500 },
       paint: { 'text-color': css('--soft'), 'text-halo-color': halo, 'text-halo-width': 2 } });
+    setupArea();
+    showDetail(detailPhase);
   }
+
+  const areaFeature = () => fc(setupView.point ? [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: setupView.point } }] : []);
+  function distanceRings() {
+    if (!setupView.point) return fc([]);
+    const [lon, lat] = setupView.point.map(value => value * Math.PI / 180);
+    const pointAt = (radius, bearing) => {
+      const arc = radius / EARTH_RADIUS_M;
+      const y = Math.asin(Math.sin(lat) * Math.cos(arc) + Math.cos(lat) * Math.sin(arc) * Math.cos(bearing));
+      const x = lon + Math.atan2(Math.sin(bearing) * Math.sin(arc) * Math.cos(lat), Math.cos(arc) - Math.sin(lat) * Math.sin(y));
+      return [x * 180 / Math.PI, y * 180 / Math.PI];
+    };
+    return fc((setupView.rings || []).flatMap(radius => [
+      { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: Array.from({ length: RING_SEGMENTS + 1 }, (_, i) => pointAt(radius, i / RING_SEGMENTS * 2 * Math.PI)) } },
+      { type: 'Feature', properties: { label: radius >= 1000 ? radius / 1000 + ' km' : radius + ' m' }, geometry: { type: 'Point', coordinates: pointAt(radius, Math.PI / 4) } }
+    ]));
+  }
+  function setupArea() {
+    if (!setupView || APP.place.lat == null) return;
+    if (map.getSource('setup-area')) {
+      map.getSource('setup-area').setData(areaFeature());
+      map.getSource('setup-rings').setData(distanceRings()); return;
+    }
+    const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    map.addSource('setup-rings', { type: 'geojson', data: distanceRings() });
+    map.addLayer({ id: 'setup-rings', type: 'line', source: 'setup-rings', filter: ['==', '$type', 'LineString'], paint: {
+      'line-color': css('--accent'), 'line-width': 1, 'line-opacity': .45 } }, 'bqe-case');
+    map.addLayer({ id: 'setup-ring-labels', type: 'symbol', source: 'setup-rings', filter: ['==', '$type', 'Point'], layout: {
+      'text-field': ['get', 'label'], 'text-size': 11, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': true },
+      paint: { 'text-color': css('--soft'), 'text-halo-color': css('--card'), 'text-halo-width': 2 } });
+    map.addSource('setup-area', { type: 'geojson', data: areaFeature() });
+    map.addLayer({ id: 'setup-area', type: 'circle', source: 'setup-area', paint: {
+      'circle-radius': 6, 'circle-color': css('--accent'),
+      'circle-stroke-color': css('--card'), 'circle-stroke-width': 2 } });
+    map.addLayer({ id: 'setup-area-label', type: 'symbol', source: 'setup-area', layout: {
+      'text-field': 'Selected location', 'text-size': 12, 'text-font': ['Noto Sans Bold'], 'text-offset': [0, 1.7], 'text-allow-overlap': true },
+      paint: { 'text-color': css('--ink'), 'text-halo-color': css('--card'), 'text-halo-width': 2 } });
+  }
+
 
   function create() {
     const box = $('nb-map');
     // centered on the block, at a neighborhood scale: the nearby road and the closest monitors in view
-    const home = data.you ? [data.you.longitude, data.you.latitude] : [APP.place.lon, APP.place.lat];
-    const zoom = box.clientWidth < PHONE_PX ? ZOOM_PHONE : ZOOM_WIDE;
+    const home = setupView ? setupView.center : data.you ? [data.you.longitude, data.you.latitude] : [APP.place.lon, APP.place.lat];
+    const zoom = setupView ? setupView.zoom : box.clientWidth < PHONE_PX ? ZOOM_PHONE : ZOOM_WIDE;
     try {
       map = new maplibregl.Map({ container: box, style: STYLE[theme()], center: home, zoom, attributionControl: false, dragRotate: false });
       document.addEventListener('sky-exhaust-colour', recolourPlume);   // the sky's exhaust colour changes with the weather and the hour
     } catch (e) {
-      box.innerHTML = '<p class="nb-map-msg">The map needs WebGL, which this browser has turned off. The table below has every monitor.</p>';
+      box.innerHTML = '<p class="nb-map-msg">' + (setupView ? 'The map needs WebGL. You can still save a location and use the road list.' : 'The map needs WebGL, which this browser has turned off. The table below has every monitor.') + '</p>';
       document.body.dataset.mapReady = 'none'; map = null; return;
     }
-    fitNearest(home, zoom);
+    if (!setupView) fitNearest(home, zoom);
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-left');
     map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: roadList().length ? 'Wind: Open-Meteo' : undefined }), 'bottom-right');
     map.on('load', () => box.querySelectorAll('.maplibregl-compact-show').forEach(el => el.classList.remove('maplibregl-compact-show')));   // credits folded into the ⓘ
@@ -232,23 +286,42 @@ var NBMAP = (() => {
   }
 
   // called by renderNeighborhood with the monitors on the table and the wind
-  function update(you, others, wind, roads = []) {
-    if (APP.place.lat == null) return;   // no place: no map (the section says so)
+  function update(you, others, wind, roads = [], view = null) {
+    if (view) setupView = view;   // Setup owns its initial camera; the dashboard keeps its existing defaults.
+    if (APP.place.lat == null && !setupView) return;   // no place on the dashboard: no map
     data = { you, others: others.map(n => ({ ...n, id: n.locationId })), wind, roads };
     const box = $('nb-map'); if (!box) return;
     if (!('IntersectionObserver' in window)) return draw();
     if (!update.watching) { update.watching = true; onVisible(box, draw); }
     else if (map) refresh();
   }
-  function draw() { load().then(() => { if (!map) create(); else refresh(); }).catch(() => { $('nb-map').innerHTML = '<p class="nb-map-msg">The map did not load. The table below has every monitor.</p>'; }); }
+  function draw() { load().then(() => { if (!map) create(); else refresh(); }).catch(() => { $('nb-map').innerHTML = '<p class="nb-map-msg">' + (setupView ? 'The map did not load. Your location and road list are still available.' : 'The map did not load. The table below has every monitor.') + '</p>'; document.body.dataset.mapReady = 'none'; }); }
   // every minute: new readings and wind, same map (no reload, no flash)
   function refresh() {
     if (!map || !map.getSource('mons')) return;
     if (map.getSource('plume')) setPlume();
     if (map.getSource('bqe')) map.getSource('bqe').setData(roadFeatures());
     map.getSource('mons').setData(monitors());
+    setupArea();
   }
   function theme_() { if (map) { map.setStyle(STYLE[theme()]); } }
   function roadsChanged() { if (!loading) return Promise.resolve(); if (map) refresh(); return loadRoutes().then(() => { if (map) refresh(); }); }
-  return { update, highlight, theme: theme_, roadsChanged, mapExhaust, hslToRgb };
+  function camera(center, zoom, duration = 0) {
+    if (setupView) setupView = { ...setupView, center, zoom };
+    if (map) {
+      document.body.dataset.mapReady = 'loading';
+      map.once('idle', () => { document.body.dataset.mapReady = '1'; });
+      map.easeTo({ center, zoom, duration, essential: false });
+    }
+  }
+  function showDetail(phase) {
+    detailPhase = phase;
+    if (!setupView || !map) return;
+    for (const id of ['bqe-case', 'bqe', 'roads-listed', 'bqe-label']) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', phase >= 1 ? 'visible' : 'none');
+    }
+    if (map.getLayer('plume')) map.setLayoutProperty('plume', 'visibility', phase >= 2 ? 'visible' : 'none');
+  }
+  return { update, highlight, theme: theme_, roadsChanged, mapExhaust, hslToRgb,
+    camera, detail: showDetail, resize: () => map && map.resize(), stop: () => map && map.stop() };
 })();

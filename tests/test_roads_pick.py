@@ -96,11 +96,28 @@ def test_entry_writes_the_config_values(nyc):
     assert e["name"] == "the BQE" and e["kind"] == "highway" and e["found"] == "auto" and e["on"] is True
     assert e["data"] == "nyc-2026-11.json.gz" and e["country"] == "US" and e["band"] == W500 and e["side"] == "E"
     assert isinstance(e["toward"], list) and isinstance(e["toward_calm"], list)
+    assert e['selection'] == 'near_highway'
     far = next(f for f in find_roads(40.6150, -74.1320, nyc) if f.followed)
     e = entry(far, "x", "US")
     assert "toward" not in e and e["toward_calm"] and e["on"] is True
+    assert e['selection'] == 'calm_highway'
     off = [f for f in find_roads(40.7310, -73.9760, nyc) if not f.followed]
     assert off and entry(off[0], "x", "US")["on"] is False
+    assert entry(off[0], 'x', 'US')['selection'] == 'outside_main_range'
+
+
+def test_setup_road_reasons_keep_manual_overrides_and_ranges_honest(nyc):
+    from dataclasses import replace
+    import config
+    import onboarding
+    found = find_roads(40.7310, -73.9760, nyc)
+    entries = [config._road_entry(entry(f, 'x', 'US'), i, 'test') for i, f in enumerate(found)]
+    selected = next(r for r in entries if r.on)
+    excluded = next(r for r in entries if not r.on)
+    assert '200 m' in onboarding.road_reason(excluded)
+    assert onboarding.road_reason(replace(selected, on=False)) == 'Turned off in your settings.'
+    assert onboarding.road_reason(replace(excluded, on=True)) == 'Your settings include this road in exhaust estimates.'
+    assert onboarding.road_reason(replace(excluded, selection=None)) == 'Reference only.'
 
 
 def test_an_arc_read_back_from_config_is_a_list():

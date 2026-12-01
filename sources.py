@@ -1,5 +1,6 @@
 """Outside sources, their shared in-memory cache, and monitor history."""
 
+import hashlib
 import json
 import logging
 import math
@@ -194,13 +195,14 @@ def _force():
 
 
 def home_here():
-    """The configured home as a Here (key "home": its cache keys stay the ones they always were)."""
-    return Here("home", runtime.HOME_LAT, runtime.HOME_LON, runtime.CFG.place.timezone if runtime.CFG and runtime.CFG.place else None)
+    """Capture the current rounded place and timezone together for one source request."""
+    place = runtime.CFG.place if runtime.CFG else None
+    return Here("home", place.lat if place else None, place.lon if place else None, place.timezone if place else None)
 
 
 def _cache_key(base, here):
-    """The home keeps its plain cache key; any other place adds its own."""
-    return base if here.key == "home" else f"{base}:{here.key}"
+    """A place identity, including its rounded point and clock, never just the word home."""
+    return f"{base}:{here.key}:{here.lat:.2f},{here.lon:.2f}:{here.tz}"
 
 
 def local_now(here=None):
@@ -578,15 +580,16 @@ def _pollen_types(day):
     return out
 
 
-def _fetch_pollen():
+def _fetch_pollen(here=None):
     """Today's and tomorrow's pollen, one call: {"today": [...], "tomorrow": [...]}."""
+    here = here or home_here()
     api_key = env_key("GOOGLE_POLLEN_API_KEY")
     if not api_key:
         return {"today": [], "tomorrow": []}
     # Hard deadline: DNS stalls on pollen.googleapis.com have been observed at ~30s
     # even with requests timeout set — that blocked the whole /api/context response.
     budgets.spend("pollen")   # here, not in the deadline's thread: a paused or spent budget raises to the caller
-    data = _call_with_deadline(_fetch_pollen_raw, runtime.HOME_LAT, runtime.HOME_LON, api_key, deadline_s=5, default=None)
+    data = _call_with_deadline(_fetch_pollen_raw, here.lat, here.lon, api_key, deadline_s=5, default=None)
     daily = (data or {}).get("dailyInfo") or []
     if not daily:
         budgets.fail("pollen", budgets.POLLEN_PAUSE_S)   # don't ask again for 10 minutes
@@ -598,16 +601,18 @@ def _dev_server():
     return os.environ.get("WERKZEUG_RUN_MAIN") == "true"
 
 
-def _fetch_pollen_kept():
+def _fetch_pollen_kept(here=None):
     """_fetch_pollen, kept on disk for the day on the local dev server only."""
+    here = here or home_here()
     if not _dev_server():
-        return _fetch_pollen()
-    f = DEV_CACHE_DIR / f"pollen-{local_now():%Y-%m-%d}-{runtime.HOME_LAT:.2f}-{runtime.HOME_LON:.2f}.json"   # the day's, like the cache
+        return _fetch_pollen(here)
+    zone_key = hashlib.sha256(str(here.tz).encode()).hexdigest()[:8]
+    f = DEV_CACHE_DIR / f"pollen-{local_now(here):%Y-%m-%d}-{here.lat:.2f}-{here.lon:.2f}-{zone_key}.json"   # the day's, like the cache
     try:
         return json.loads(f.read_text())
     except (OSError, ValueError):
         pass
-    value = _fetch_pollen()
+    value = _fetch_pollen(here)
     try:
         DEV_CACHE_DIR.mkdir(exist_ok=True)
         f.write_text(json.dumps(value))
@@ -616,14 +621,15 @@ def _fetch_pollen_kept():
     return value
 
 
-def get_pollen_days():
+def get_pollen_days(here=None):
     """{"today": [...], "tomorrow": [...]} from Google, kept for the rest of the home's day: it's a daily forecast, so one
     call a day per running server (plus restarts and the Refresh button), in every season. A new day is a new key."""
-    if not place_known():
+    here = here or home_here()
+    if here.lat is None:
         return {"today": [], "tomorrow": []}
     try:
         # the key is the day's, so an answer never outlives its day: a day's ttl keeps it until the key changes
-        value, _ = cached("pollen:" + local_now().strftime("%Y-%m-%d"), _fetch_pollen_kept, ttl=24 * 3600,
+        value, _ = cached(_cache_key("pollen:" + local_now(here).strftime("%Y-%m-%d"), here), lambda: _fetch_pollen_kept(here), ttl=24 * 3600,
                           keep=24 * 3600, force=_force(), force_floor=600, wait=7)
         return value if isinstance(value, dict) else {"today": value or [], "tomorrow": []}
     except Exception:
@@ -981,12 +987,13 @@ def _fetch_nearby(here=None, rows=None, skip_own=True):
     return nearby
 
 
-def outdoor_from():
+def outdoor_from(cfg=None):
     """The configured outdoor source of an indoor-only home (a public monitor's id, "area" or "model"), or None: a home
     with an outdoor monitor, no config, or the demo (its own seams)."""
-    if runtime.CFG is None or runtime.CFG.demo or runtime.CFG.place is None or runtime.CFG.place.outdoor is not None or not place_known():
+    cfg = cfg or runtime.CFG
+    if cfg is None or cfg.demo or cfg.place is None or cfg.place.outdoor is not None or cfg.place.lat is None:
         return None   # without a place, no public monitor or area estimate can be found
-    return runtime.CFG.outdoor_from
+    return cfg.outdoor_from
 
 
 def _map_start(key, fetch, **kw):
@@ -1040,9 +1047,9 @@ def _row_points(rows, now):
     return sorted(points, key=lambda p: p[0])
 
 
-def model_hours(now):
+def model_hours(now, here=None):
     """The air-quality model's outdoor PM2.5 as (local time, value), oldest first."""
-    return sorted((_local(t, now.tzinfo), v) for t, v in (get_air_forecast() or {}).items())
+    return sorted((_local(t, now.tzinfo), v) for t, v in (get_air_forecast(here) or {}).items())
 
 
 def _source(kind, **facts):
@@ -1051,11 +1058,12 @@ def _source(kind, **facts):
             **facts}
 
 
-def _monitor_facts(mon):
+def _monitor_facts(mon, here=None):
     """A public monitor's facts for the page: who and where (its owner's credit), and how far from home."""
+    here = here or home_here()
     return {"id": mon.get("locationId"), "name": publicmap.name_of(mon), "street": mon.get("publicPlaceName"),
             "contributor": mon.get("publicContributorName"), "url": mon.get("publicPlaceUrl"),
-            "distance_km": round(publicmap.km_between(runtime.HOME_LAT, runtime.HOME_LON, mon["latitude"], mon["longitude"]), 1)}
+            "distance_km": round(publicmap.km_between(here.lat, here.lon, mon["latitude"], mon["longitude"]), 1)}
 
 
 def public_monitor(map_id, deadline):
@@ -1077,17 +1085,18 @@ def public_monitor(map_id, deadline):
         return {}
 
 
-def _area_source(now, deadline):
+def _area_source(now, deadline, here=None):
     """The area estimate: the nearest AREA_MAX_MONITORS reporting outdoor monitors within AREA_KM, each one's hourly
     PM2.5 over the last day, their median per hour, and its median ratio to the model (calibrate_forecast's factor:
     the median of a per-hour median ratio is the ratio of the per-hour median, as the ratio is linear in the value).
     The model instead with fewer than AREA_MIN_MONITORS with history, or too few hours to compare."""
+    here = here or home_here()
     # the area request lists the monitors around with their reading now; the reporting ones are kept (publicmap.within)
     try:
-        rows = area_monitors(runtime.HOME_LAT, runtime.HOME_LON)
+        rows = area_monitors(here.lat, here.lon)
     except SOURCE_ERRORS:
         return _source("model")
-    near = [m for _, m in publicmap.within(rows, runtime.HOME_LAT, runtime.HOME_LON, publicmap.AREA_KM, now)][:AREA_MAX_MONITORS]
+    near = [m for _, m in publicmap.within(rows, here.lat, here.lon, publicmap.AREA_KM, now)][:AREA_MAX_MONITORS]
     series = []
     for rows in source_histories(near, SOURCE_HOURS, deadline, measures=publicmap.PM_ONLY):
         hourly = {}
@@ -1104,7 +1113,7 @@ def _area_source(now, deadline):
         vals = sorted(s[h] for s in series if h in s)
         mid = len(vals) // 2
         area.append((h, round(vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2, 1)))
-    _, k = summary_rules.calibrate_forecast(model_hours(now), area, now)
+    _, k = summary_rules.calibrate_forecast(model_hours(now, here), area, now)
     if k is None:
         return _source("model")
     return _source("area", area_count=len(series), area_factor=k,
@@ -1121,12 +1130,14 @@ def outdoor_source(now=None, with_history=True):
     with_history=False skips a public monitor's own history (/api/current shows only its reading); the area still reads
     its monitors', as they decide whether it is "area" or "model".
     Facts only: the page and phrases.py word them. Never raises for an upstream: monitor → area → model."""
-    of = outdoor_from()
+    cfg = runtime.CFG
+    here = Here("home", cfg.place.lat, cfg.place.lon, cfg.place.timezone) if cfg else None
+    of = outdoor_from(cfg)
     if of is None:
         return None
     if of == "model":
         return _source("model")
-    now = now or local_now()
+    now = now or local_now(here)
     deadline = time.monotonic() + SOURCE_BUDGET   # the monitors' readings now and their histories, in all
     about, fallback = {}, False
     if isinstance(of, int):   # a public monitor's id on AirGradient's map, chosen at setup: read alone, never searched
@@ -1134,12 +1145,12 @@ def outdoor_source(now=None, with_history=True):
         if mon:
             _SOURCE_SEEN[of] = mon
         known = mon or _SOURCE_SEEN.get(of)
-        about = _monitor_facts(known) if known else {"id": of}
+        about = _monitor_facts(known, here) if known else {"id": of}
         if mon and outdoor_current(mon, now):
             return _source("monitor", **about, row=publicmap.reading_row(mon),
                            history=source_history(mon, SOURCE_HOURS, deadline) if with_history else [])
         fallback = "list" if mon is None else "monitor"
-    src = _area_source(now, deadline)
+    src = _area_source(now, deadline, here)
     return {**src, **about, "fallback": fallback}
 
 

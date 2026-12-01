@@ -95,7 +95,7 @@ def test_dev_server_keeps_the_days_pollen_on_disk(monkeypatch, tmp_path):
     """The reloading dev server reuses the day's pollen across restarts; production never writes it."""
     import server
     calls = []
-    monkeypatch.setattr(sources, "_fetch_pollen", lambda: calls.append(1) or {"today": [{"name": "Tree"}], "tomorrow": []})
+    monkeypatch.setattr(sources, "_fetch_pollen", lambda *args: calls.append(1) or {"today": [{"name": "Tree"}], "tomorrow": []})
     monkeypatch.setattr(sources, "DEV_CACHE_DIR", tmp_path / "cache")
     monkeypatch.delenv("WERKZEUG_RUN_MAIN", raising=False)
     sources._fetch_pollen_kept()
@@ -110,7 +110,7 @@ def test_pollen_is_asked_once_a_day(monkeypatch):
     import server
     from datetime import datetime, timedelta
     calls, clock = [], {"t": 1_000_000.0}
-    monkeypatch.setattr(sources, "_fetch_pollen", lambda: calls.append(1) or {"today": [], "tomorrow": []})
+    monkeypatch.setattr(sources, "_fetch_pollen", lambda *args: calls.append(1) or {"today": [], "tomorrow": []})
     monkeypatch.delenv("WERKZEUG_RUN_MAIN", raising=False)
     monkeypatch.setattr(sources.time, "time", lambda: clock["t"])
     day = {"d": datetime(2026, 11, 10, 8, 0)}

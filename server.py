@@ -11,8 +11,10 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from dataclasses import replace as replace_config
 from pathlib import Path
 from urllib.parse import unquote
 from zoneinfo import ZoneInfo
@@ -20,6 +22,9 @@ from zoneinfo import ZoneInfo
 from flask import Flask, Response, g, jsonify, request, send_file, make_response, redirect, render_template
 
 import budgets
+import config as config_mod
+import onboarding
+import place_lookup
 import phrases
 import road_data
 import road_timing
@@ -736,6 +741,311 @@ def inject_app(html, setup_page=False):
     return html.replace("<script src=", f"<script>window.APP = {data};</script>\n<script src=", 1)
 
 
+# ---- focused local onboarding ---------------------------------------------------------------
+# Bind the configured path and its resolved target once. A startup-configured symlink is valid;
+# a later rebind must never redirect a browser write.
+ONBOARDING_PATH = config_path(CFG)
+ONBOARDING_TARGET = ONBOARDING_PATH.resolve() if ONBOARDING_PATH is not None else None
+SETUP_POST_MAX_BYTES = 8192  # bytes: short, allowlisted settings answers only
+
+
+def onboarding_writable():
+    path = ONBOARDING_PATH
+    try:
+        return bool(path is not None and not CFG.demo
+                    and token_setup.local_request(request) and not token_setup.forwarded(request)
+                    and token_setup.local_host(request) and token_setup.local_machine()
+                    and path.resolve(strict=True) == ONBOARDING_TARGET and path.is_file()
+                    and path.stat().st_mode & 0o222 and ONBOARDING_TARGET.parent.stat().st_mode & 0o222
+                    and os.access(ONBOARDING_TARGET.parent, os.W_OK | os.X_OK))
+    except OSError:
+        return False
+
+
+def onboarding_progress_path():
+    return ONBOARDING_TARGET.parent / onboarding.PROGRESS_NAME if ONBOARDING_TARGET is not None else None
+
+
+def onboarding_view():
+    path = onboarding_progress_path()
+    progress = onboarding.read_progress(path) if path is not None else {}
+    with token_state.lock:
+        cfg, revision, problem = CFG, None, None
+        capabilities = {'edit': onboarding_writable(),
+                        'token': bool(token_mode() and token_setup.allowed(request, env_path, TOKEN, 'local'))}
+        if ONBOARDING_PATH is not None:
+            try:
+                if ONBOARDING_PATH.resolve(strict=True) == ONBOARDING_TARGET:
+                    raw = ONBOARDING_PATH.read_bytes()
+                    cfg = replace_config(load_config({'CONFIG_TOML': raw.decode('utf-8')}), source=CFG.source)
+                    revision = hashlib.sha256(raw).hexdigest()
+            except (OSError, UnicodeError, ConfigError):
+                capabilities['edit'] = False
+                problem = "The saved settings cannot be read. Run ./homeair check --config to see the problem."
+        state = onboarding.public_state(cfg, progress, [], capabilities)
+        state['revision'] = revision
+        state['lookup'] = {'min_chars': place_lookup.AUTOCOMPLETE_MIN_CHARS,
+                           'pause_ms': place_lookup.AUTOCOMPLETE_PAUSE_MS,
+                           'interval_ms': place_lookup.GEOCODER_MIN_INTERVAL_MS}
+        state['roads_status'] = roads_status(cfg)
+        if problem:
+            state['notice'] = problem
+        return state
+
+
+def onboarding_headers(response):
+    response.headers.update({'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin',
+        'Content-Security-Policy': "frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
+        'X-Frame-Options': 'DENY'})
+    return response
+
+
+def onboarding_private_point():
+    """Exact point only for the guarded loopback setup form; never the public state."""
+    if not onboarding_writable() or not token_setup.form_request(request):
+        return {}
+    try:
+        import tomllib
+        place = tomllib.loads(ONBOARDING_PATH.read_text(encoding='utf-8')).get('place', {})
+        lat, lon = place.get('lat'), place.get('lon')
+        lat, lon = place_lookup.coordinates(lat, lon)
+        return {'_private_point': [lon, lat]}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+@app.route('/setup')
+def onboarding_page():
+    browser = None
+    with token_state.lock:
+        state = onboarding_view()
+        if state['capabilities']['edit'] and token_setup.form_request(request):
+            state['nonce'], browser = token_state.issue(request)
+            state.update(onboarding_private_point())
+    response = make_response(version_assets(render_template('onboarding.html', state=state, demo=CFG.demo)))
+    if browser:
+        response.set_cookie(token_setup.COOKIE_NAME, browser, httponly=True, samesite='Strict', secure=request.is_secure)
+    return onboarding_headers(response)
+
+
+@app.route('/api/onboarding')
+def onboarding_status():
+    # Polling has no upstream/discovery/fill side effect and issues no save values.
+    return onboarding_headers(jsonify(onboarding_view()))
+
+
+def onboarding_reply(error=None, status=200, notice=None):
+    state = onboarding_view()
+    if error:
+        state['error'] = error
+    if notice:
+        state['notice'] = notice
+    # Replace a consumed form only in response to an explicit save, never in a poll.
+    browser = None
+    if state['capabilities']['edit']:
+        state['nonce'], browser = token_state.issue(request)
+    response = jsonify(state)
+    response.status_code = status
+    if browser:
+        response.set_cookie(token_setup.COOKIE_NAME, browser, httponly=True, samesite='Strict', secure=request.is_secure)
+    return onboarding_headers(response)
+
+
+def onboarding_input():
+    if not (onboarding_writable() and token_setup.same_origin(request) and request.is_json):
+        return None
+    request.max_content_length = SETUP_POST_MAX_BYTES
+    data = request.get_json(silent=True)
+    if (not isinstance(data, dict) or not isinstance(data.get('setup_nonce'), str)
+            or not token_state.consume(request, data['setup_nonce'])):
+        return None
+    return data
+
+
+def save_onboarding_settings(data, transform, progress):
+    """The existing save lock spans final recheck, file save and runtime apply/rollback."""
+    with token_state.lock:
+        if not onboarding_writable():
+            return onboarding_reply('Settings can be changed only on this computer at localhost.', 403)
+        previous_cfg = CFG
+        try:
+            result = config_mod.edit(ONBOARDING_PATH, data.get('revision'), transform)
+        except config_mod.RevisionConflict:
+            return onboarding_reply('Settings changed. Reload to review the saved choices before saving again.', 409)
+        except (OSError, UnicodeError, ConfigError, ValueError):
+            return onboarding_reply("Couldn't save these settings. Check the choices and try again.", 400)
+        try:
+            use_config(replace_config(result.config, source=previous_cfg.source))
+        except Exception:
+            if result.changed:
+                replace_text(ONBOARDING_PATH, result.previous_text)
+            use_config(previous_cfg)
+            return onboarding_reply("Couldn't apply these settings. Your previous settings are restored.", 500)
+        notice = None
+        try:
+            onboarding.write_progress(onboarding_progress_path(), progress)
+        except OSError:
+            notice = 'Settings saved. Setup progress could not be saved; your choices are kept.'
+        return onboarding_reply(notice=notice)
+
+
+@app.route('/api/onboarding/home', methods=['POST'])
+def onboarding_home():
+    data = onboarding_input()
+    if data is None:
+        return onboarding_headers(jsonify(error='This form is unavailable or expired. Reload the local page.')), 403
+    return save_onboarding_settings(data, lambda text: onboarding.home_patch(text, data),
+                                    {'profiles_answered': True, 'last_step': 'monitors'})
+
+
+# One upstream lookup at a time. The browser coalesces pending keystrokes; another
+# browser gets a bounded retry response instead of a queue of private queries.
+LOOKUP_LOCK = threading.Lock()
+LOOKUP_NEXT_AT = 0.0
+LOCATION_CANDIDATES = onboarding.Candidates()
+
+
+def onboarding_browser():
+    return next((value for value in request.cookies.getlist(token_setup.COOKIE_NAME)
+                 if token_state.browsers.get(value, 0) > time.monotonic()), None)
+
+
+def start_location_lookup():
+    global LOOKUP_NEXT_AT
+    if not LOOKUP_LOCK.acquire(blocking=False):
+        return False
+    now = time.monotonic()
+    if now < LOOKUP_NEXT_AT:
+        LOOKUP_LOCK.release()
+        return False
+    LOOKUP_NEXT_AT = now + place_lookup.GEOCODER_MIN_INTERVAL_MS / 1000
+    return True
+
+
+@app.route('/api/onboarding/location/suggestions', methods=['POST'])
+def onboarding_suggestions():
+    if not (onboarding_writable() and token_setup.same_origin(request) and request.is_json and onboarding_browser()):
+        return onboarding_headers(jsonify(error='Open setup on this computer at localhost.')), 403
+    request.max_content_length = SETUP_POST_MAX_BYTES
+    data = request.get_json(silent=True)
+    query = data.get('query') if isinstance(data, dict) else None
+    try:
+        query = place_lookup.query_text(query)
+    except place_lookup.LookupError as error:
+        return onboarding_headers(jsonify(error=str(error))), 400
+    if len(query) < place_lookup.AUTOCOMPLETE_MIN_CHARS:
+        return onboarding_headers(jsonify(suggestions=[]))
+    if not start_location_lookup():
+        response = onboarding_headers(jsonify(error='A location lookup is already running. Try again shortly.'))
+        response.status_code = 429
+        response.headers['Retry-After'] = '1'
+        return response
+    try:
+        choices = place_lookup.suggest(query)
+        return onboarding_headers(jsonify(suggestions=LOCATION_CANDIDATES.put(onboarding_browser(), choices)))
+    except place_lookup.LookupError as error:
+        return onboarding_headers(jsonify(error=str(error))), 502
+    finally:
+        LOOKUP_LOCK.release()
+
+
+@app.route('/api/onboarding/location', methods=['POST'])
+def onboarding_location():
+    data = onboarding_input()
+    if data is None:
+        return onboarding_headers(jsonify(error='This form is unavailable or expired. Reload the local page.')), 403
+    browser = onboarding_browser()
+    # Detect an already stale page before an upstream call; the save repeats this check.
+    with token_state.lock:
+        if not onboarding_writable():
+            return onboarding_reply('Open setup on this computer at localhost.', 403)
+        try:
+            if data.get('revision') != config_mod.revision(ONBOARDING_PATH):
+                return onboarding_reply('Settings changed. Reload to review the saved choices.', 409)
+        except OSError:
+            return onboarding_reply("Couldn't read the saved settings. Try again.", 500)
+    choice = None
+    if 'suggestion_id' in data:
+        choice = LOCATION_CANDIDATES.get(data['suggestion_id'], browser, data.get('query'))
+        if choice is None:
+            return onboarding_reply('This suggestion expired or changed. Search for the place again.', 400)
+    if not start_location_lookup():
+        return onboarding_reply('A location lookup is already running. Try again shortly.', 429)
+    try:
+        if choice is not None:
+            place = place_lookup.finish(choice)
+        elif 'coordinates' in data:
+            point = data['coordinates']
+            if not isinstance(point, dict):
+                raise place_lookup.LookupError('Use a valid location or search for an address or landmark.')
+            place = place_lookup.resolve_coordinates(point.get('latitude'), point.get('longitude'))
+        else:
+            place = place_lookup.resolve_address(data.get('query'))
+    except place_lookup.LookupError as error:
+        return onboarding_reply(str(error), 400)
+    finally:
+        LOOKUP_LOCK.release()
+    try:
+        import tomllib
+        raw = tomllib.loads(ONBOARDING_PATH.read_text())['place']
+        previous = road_data._exact_place({'place': raw})
+    except (OSError, ValueError, KeyError):
+        return onboarding_reply("Couldn't read the saved settings. Try again.", 500)
+    response = save_onboarding_settings(data, lambda text: onboarding.location_patch(text, place), {'last_step': 'location'})
+    if response.status_code != 200:
+        return response
+    saved = response.get_json()
+    # Slow downloads stay outside the save lock; road_data repeats its same-place check
+    # under that same lock before it writes, preserving concurrent household edits.
+    result = road_data.setup_roads(ONBOARDING_PATH, previous, lock=token_state.lock, country=place.country)
+    with token_state.lock:
+        if onboarding_writable():
+            try:
+                cfg = load_config({'CONFIG_FILE': str(ONBOARDING_PATH)})
+                use_config(replace_config(cfg, source=CFG.source))
+            except (OSError, ConfigError):
+                saved['notice'] = 'Your location was saved. Reload to update the map.'
+        fresh = onboarding_view()
+        private = onboarding_private_point()
+        if private.get('_private_point') != [place.lon, place.lat]:
+            return onboarding_reply('The location changed while roads were loading. Reload to review the saved place.', 409)
+        fresh.update(private)
+        fresh['nonce'] = saved.get('nonce')
+        if saved.get('notice'):
+            fresh['notice'] = saved['notice']
+        fresh['road_lookup'] = result.status
+        response.set_data(json.dumps(fresh))
+    return response
+
+
+@app.route('/api/onboarding/progress', methods=['POST'])
+def onboarding_progress():
+    data = onboarding_input()
+    if data is None:
+        return onboarding_headers(jsonify(error='This form is unavailable or expired. Reload the local page.')), 403
+    step, action = data.get('step'), data.get('action')
+    if step not in onboarding.STEPS or action not in ('visit', 'skip', 'finish') or (action == 'finish' and step != 'monitors'):
+        return onboarding_reply('Choose a setup step.', 400)
+    with token_state.lock:
+        if not onboarding_writable():
+            return onboarding_reply('Open the local page to save setup progress.', 403)
+        path = onboarding_progress_path()
+        current = onboarding.read_progress(path)
+        changes = {'last_step': step}
+        if action == 'skip':
+            changes['skipped'] = list(set(current.get('skipped', [])) | {step})
+            if step != 'monitors':
+                changes['last_step'] = onboarding.STEPS[onboarding.STEPS.index(step)+1]
+        if action == 'finish' or (action == 'skip' and step == 'monitors'):
+            changes['finished'] = True
+        try:
+            onboarding.write_progress(path, changes)
+        except OSError:
+            return onboarding_reply(notice='Your settings are kept. Setup progress could not be saved.')
+        return onboarding_reply()
+
+
 @app.route("/api/setup")
 def setup_state():
     """Whether the app still waits for setup. The Connected card asks every few seconds and opens the home once setup has
@@ -938,11 +1248,14 @@ def neighborhood():
 @app.route("/api/context")
 def context():
     """Return external data sources (weather, pollen, the road, smoke) as structured JSON."""
-    # Fetch independents in parallel; pollen has its own hard deadline inside get_pollen_data.
-    weather_fut = _CONTEXT_POOL.submit(sources.get_open_meteo_data)
-    smoke_fut = _CONTEXT_POOL.submit(sources.smoke_status) if not sources.source_state("smoke") else None
-    pollen_fut = _CONTEXT_POOL.submit(sources.get_pollen_days) if sources.pollen_live() else None
-    air_fut = _CONTEXT_POOL.submit(sources.get_air_forecast)
+    # Capture one public place for all pending source requests. No save lock is held while waiting.
+    with token_state.lock:
+        snapshot = CFG
+        here = sources.home_here()
+        weather_fut = _CONTEXT_POOL.submit(sources.get_open_meteo_data, here)
+        smoke_fut = _CONTEXT_POOL.submit(sources.smoke_status, here) if not sources.source_state("smoke") else None
+        pollen_fut = _CONTEXT_POOL.submit(sources.get_pollen_days, here) if sources.pollen_live() else None
+        air_fut = _CONTEXT_POOL.submit(sources.get_air_forecast, here)
 
     try:
         weather = weather_fut.result(timeout=12)
@@ -966,92 +1279,95 @@ def context():
     except Exception:
         air = {}
 
-    cur = weather.get("current", {})
-    wind_speed = cur.get("wind_speed_10m")
-    wind_direction = cur.get("wind_direction_10m")
-    visibility = cur.get("visibility")
-    uv_index = cur.get("uv_index")
-    dew_point = cur.get("dew_point_2m")
-    temperature = cur.get("temperature_2m")
-    humidity = cur.get("relative_humidity_2m")
+    with token_state.lock:
+        if CFG.place != snapshot.place or CFG.roads != snapshot.roads:
+            return jsonify(error="The location changed while these sources were loading. Request them again."), 409
+        cur = weather.get("current", {})
+        wind_speed = cur.get("wind_speed_10m")
+        wind_direction = cur.get("wind_direction_10m")
+        visibility = cur.get("visibility")
+        uv_index = cur.get("uv_index")
+        dew_point = cur.get("dew_point_2m")
+        temperature = cur.get("temperature_2m")
+        humidity = cur.get("relative_humidity_2m")
 
-    wind_dir = air_read.get_wind_cardinal(wind_direction)
+        wind_dir = air_read.get_wind_cardinal(wind_direction)
 
-    # Dew point sinus risk
-    if dew_point is not None and dew_point < DEW_SEVERE_DRY_C:
-        dew_point_risk = "Severe dryness"
-    elif dew_point is not None and dew_point < DEW_DRY_C:
-        dew_point_risk = "Moderate dryness"
-    else:
-        dew_point_risk = "Comfortable"
-
-    # Visibility interpretation
-    if visibility is not None:
-        if visibility < VISIBILITY_VERY_LOW_M:
-            visibility_status = "Very low — high particulate"
-        elif visibility < VISIBILITY_REDUCED_M:
-            visibility_status = "Reduced"
-        elif visibility < VISIBILITY_MODERATE_M:
-            visibility_status = "Moderate"
+        # Dew point sinus risk
+        if dew_point is not None and dew_point < DEW_SEVERE_DRY_C:
+            dew_point_risk = "Severe dryness"
+        elif dew_point is not None and dew_point < DEW_DRY_C:
+            dew_point_risk = "Moderate dryness"
         else:
-            visibility_status = "Clear"
-    else:
-        visibility_status = "Unknown"
+            dew_point_risk = "Comfortable"
 
-    forecast = air_read.hourly_forecast(weather, air)
+        # Visibility interpretation
+        if visibility is not None:
+            if visibility < VISIBILITY_VERY_LOW_M:
+                visibility_status = "Very low — high particulate"
+            elif visibility < VISIBILITY_REDUCED_M:
+                visibility_status = "Reduced"
+            elif visibility < VISIBILITY_MODERATE_M:
+                visibility_status = "Moderate"
+            else:
+                visibility_status = "Clear"
+        else:
+            visibility_status = "Unknown"
 
-    # the road's traffic, and whether the wind blows its exhaust here
-    current_hour = sources.local_now().hour
-    road = air_read.road_traffic(current_hour, wind_direction)
-    road_cfg = air_read.active_road()
-    rows = air_read.sky_order(air_read.roads_now(sources.local_now(), weather))
-    roads = [{"name": r["road"].name, "short": r["road"].name.removeprefix("the "), "side": r["road"].side,
-              "reaching": r["reaching"], "strength": r["strength"], "why": r["why"],
-              "until": r["until"].isoformat() if r["until"] else None, "until_why": r["until_why"],
-              "wind_after": r["wind_after"], "toward_home": r["toward_home"], "far_toward": r["far_toward"], "busy_source": r["busy_source"],
-              "light_wind": r["light_wind"], "band": r["road"].band, "horizon_h": road_timing.UNTIL_HOURS,
-              # how far the map draws the likely exhaust: the calm reach before sunrise, else the day's
-              "reach_m": roads_mod.CALM_REACH_M if r["why"] == "calm" else roads_mod.REACH_M} for r in rows]
-    if road_cfg:   # "bqe" is the shape the page reads today; "road" carries the flag (the page moves to it later)
-        extra = {"bqe": {"traffic": road["traffic"], "wind_impact": road["wind_impact"], "current_hour": current_hour},
-                 "road": {"name": road_cfg.name, "toward": road["toward"]}}
-    else:
-        extra = {}
+        forecast = air_read.hourly_forecast(weather, air)
 
-    # per source: ok, off (config), not_set_up (key missing) or error (on, but it didn't answer)
-    pollen_s = sources.pollen_state()
-    status = {
-        "pollen": ("ok" if pollen else "error") if pollen_s == "ok" else pollen_s,
-        "smoke": sources.source_state("smoke") or ("ok" if smoke.get("checked") else "error"),
-        "road": "ok" if road_cfg or any(r.on for r in air_read.home_roads()) else "off",
-        "nearby": sources.source_state("nearby") or "ok",
-    }
-    if not sources.place_known():   # the weather and the air forecast wait for a place too (the others say so above)
-        status["weather"] = status["air_forecast"] = "needs_place"
+        # the road's traffic, and whether the wind blows its exhaust here
+        current_hour = sources.local_now().hour
+        road = air_read.road_traffic(current_hour, wind_direction)
+        road_cfg = air_read.active_road()
+        rows = air_read.sky_order(air_read.roads_now(sources.local_now(), weather))
+        roads = [{"name": r["road"].name, "short": r["road"].name.removeprefix("the "), "side": r["road"].side,
+                  "reaching": r["reaching"], "strength": r["strength"], "why": r["why"],
+                  "until": r["until"].isoformat() if r["until"] else None, "until_why": r["until_why"],
+                  "wind_after": r["wind_after"], "toward_home": r["toward_home"], "far_toward": r["far_toward"], "busy_source": r["busy_source"],
+                  "light_wind": r["light_wind"], "band": r["road"].band, "horizon_h": road_timing.UNTIL_HOURS,
+                  # how far the map draws the likely exhaust: the calm reach before sunrise, else the day's
+                  "reach_m": roads_mod.CALM_REACH_M if r["why"] == "calm" else roads_mod.REACH_M} for r in rows]
+        if road_cfg:   # "bqe" is the shape the page reads today; "road" carries the flag (the page moves to it later)
+            extra = {"bqe": {"traffic": road["traffic"], "wind_impact": road["wind_impact"], "current_hour": current_hour},
+                     "road": {"name": road_cfg.name, "toward": road["toward"]}}
+        else:
+            extra = {}
 
-    return jsonify({
-        "weather": {
-            "wind_speed": wind_speed,
-            "wind_direction": wind_direction,
-            "wind_cardinal": wind_dir,
-            "dew_point": dew_point,
-            "dew_point_risk": dew_point_risk,
-            "visibility": visibility,
-            "visibility_status": visibility_status,
-            "uv_index": uv_index,
-            "temperature": temperature,
-            "humidity": humidity,
-            "cloud_cover": cur.get("cloud_cover"),
-            "weather_code": cur.get("weather_code")
-        },
-        **extra,
-        "roads": roads,
-        "smoke": smoke,
-        "pollen": pollen,
-        "pollen_tomorrow": pollen_tomorrow,
-        "forecast": forecast,
-        "status": status,
-    })
+        # per source: ok, off (config), not_set_up (key missing) or error (on, but it didn't answer)
+        pollen_s = sources.pollen_state()
+        status = {
+            "pollen": ("ok" if pollen else "error") if pollen_s == "ok" else pollen_s,
+            "smoke": sources.source_state("smoke") or ("ok" if smoke.get("checked") else "error"),
+            "road": "ok" if road_cfg or any(r.on for r in air_read.home_roads()) else "off",
+            "nearby": sources.source_state("nearby") or "ok",
+        }
+        if not sources.place_known():   # the weather and the air forecast wait for a place too (the others say so above)
+            status["weather"] = status["air_forecast"] = "needs_place"
+
+        return jsonify({
+            "weather": {
+                "wind_speed": wind_speed,
+                "wind_direction": wind_direction,
+                "wind_cardinal": wind_dir,
+                "dew_point": dew_point,
+                "dew_point_risk": dew_point_risk,
+                "visibility": visibility,
+                "visibility_status": visibility_status,
+                "uv_index": uv_index,
+                "temperature": temperature,
+                "humidity": humidity,
+                "cloud_cover": cur.get("cloud_cover"),
+                "weather_code": cur.get("weather_code")
+            },
+            **extra,
+            "roads": roads,
+            "smoke": smoke,
+            "pollen": pollen,
+            "pollen_tomorrow": pollen_tomorrow,
+            "forecast": forecast,
+            "status": status,
+        })
 
 
 @app.route("/api/analyze", methods=["POST"])

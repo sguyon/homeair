@@ -1837,7 +1837,7 @@ test('nbMoreText: the collapsed button says how many more and how many monitors 
 
 // ── The map's first view: the nearest neighbors in view, centered on the block (map.js create) ──
 // map.js runs in a sandbox with a fake MapLibre that records the camera it's asked for.
-function mapWith(others, width, roads = []) {
+function mapWith(others, width, roads = [], view = null) {
   const vm = require('node:vm');
   const rec = { jumps: [], asks: [], routes: [] };
   class LngLatBounds {
@@ -1862,12 +1862,12 @@ function mapWith(others, width, roads = []) {
   vm.createContext(ctx);
   vm.runInContext(readFileSync(new URL('static/map.js', root), 'utf8') + ';this.NBMAP = NBMAP;', ctx);
   const you = { locationId: 1, longitude: 100.48, latitude: 13.75, pm02: 9 };
-  ctx.NBMAP.update(you, others, null);
+  ctx.NBMAP.update(you, others, null, [], view);
   return new Promise(r => setTimeout(() => r(rec), 0));
 }
-test('the map loads geometry for every listed road without turning their switches on', async () => {
+test('the setup map loads geometry for every listed road without turning their switches on', async () => {
   const roads = [{ key: 'on', name: 'Followed', on: true }, { key: 'off', name: 'Listed', on: false }];
-  const rec = await mapWith([], 1200, roads);
+  const rec = await mapWith([], 1200, roads, { center: [100.48, 13.75], zoom: 12.7 });
   assert.deepEqual(rec.routes, ['/api/road/route?i=0', '/api/road/route?i=1']);
   assert.equal(roads[1].on, false);
 });

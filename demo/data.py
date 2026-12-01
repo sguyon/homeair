@@ -448,7 +448,7 @@ def install(server, moment_for_request):
         home has (indoor, outdoor_from), as a config's place and [sources] outdoor_from would."""
         return moment_for_request() if which() == "sample" else None
 
-    def outdoor_from():
+    def outdoor_from(cfg=None):
         """server.outdoor_from: a hidden indoor-only case's source; None for the samples and a public monitor."""
         m = sample()
         return m.outdoor_from if m else None
@@ -533,7 +533,7 @@ def install(server, moment_for_request):
         return moment_for_request().at if w == "sample" else real["local_now"](here())
 
     def cached(cache_key, fetch, **kw):
-        """A public monitor's own keys (they end in its id) go through the real cache, fresh for MONITOR_TTL; the keys
+        """A public monitor's place-specific weather keys go through the real cache, fresh for MONITOR_TTL; the keys
         every monitor shares (public.SHARED_KEYS: NOAA's smoke polygons) keep their own ttl. Each waits MONITOR_WAIT at
         most, within the request's budget. Every other answer is computed per request (a sample's keys don't know the
         moment)."""
@@ -541,7 +541,7 @@ def install(server, moment_for_request):
         wait = min(kw.get("wait", public.MONITOR_WAIT), public.MONITOR_WAIT)
         if mon and cache_key in public.SHARED_KEYS:
             return real_cached(cache_key, fetch, **{**kw, "wait": wait})
-        if mon and cache_key.endswith(":" + public.here_of(mon).key):
+        if mon and cache_key in {sources._cache_key(base, public.here_of(mon)) for base in ("wx", "aq")}:
             return real_cached(cache_key, fetch, **{**kw, "ttl": public.MONITOR_TTL, "wait": wait})
         return fetch(), {"state": "hit", "age": 0}
 

@@ -291,4 +291,6 @@ def entry(found: Found, data_file: str, country: str) -> dict:
         e["slow"] = [list(w) for w in found.slow]
     e["found"] = "auto"
     e["on"] = found.followed
+    e["selection"] = ("road_limit" if found.tier <= 3 and not found.followed else
+                      {1: "near_highway", 2: "near_main_road", 3: "calm_highway", 4: "outside_main_range"}[found.tier])
     return e

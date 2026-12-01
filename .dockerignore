@@ -57,3 +57,7 @@ road-data/
 # What setup.py --home-server prepares to copy to a server: a copy of the settings and keys
 home-server/
 local-addresses.json
+
+# Local setup workflow metadata; never included in a hosted export
+/onboarding-state.json
+/.onboarding-*

@@ -1,4 +1,4 @@
-"""The place-dependent fetchers take a place and default to the home, with the home's cache keys unchanged."""
+"""The place-dependent fetchers take a place and default to the home, with place-specific keys."""
 import server
 import sources
 import summary as summary_rules
@@ -52,7 +52,7 @@ def test_nearby_around_a_place(monkeypatch):
     assert [m["distance_km"] for m in found] == sorted(m["distance_km"] for m in found)
 
 
-def test_home_keys_unchanged(monkeypatch):
+def test_source_keys_include_the_place_and_timezone(monkeypatch):
     keys = []
 
     def spy(key, fetch, **kw):
@@ -62,10 +62,11 @@ def test_home_keys_unchanged(monkeypatch):
     sources.get_open_meteo_data()
     sources.get_air_forecast()
     sources.smoke_status()
-    assert keys == ["wx", "aq", "smoke"]
+    here=sources.home_here()
+    assert keys == [sources._cache_key("wx",here),sources._cache_key("aq",here),"smoke"]
     keys.clear()
     sources.get_open_meteo_data(BANGKOK)
-    assert keys == ["wx:m1"]
+    assert keys == [sources._cache_key("wx",BANGKOK)]
     keys.clear()
     monkeypatch.setattr(sources, "_shared_cached", spy)
     server.app.test_client().get("/api/neighborhood")
@@ -209,5 +210,50 @@ def test_no_place_calls_nothing_outside(monkeypatch):
         assert client.get("/").status_code == 200
         assert sources.outdoor_from() is None
         assert calls == []
+    finally:
+        server.use_config(before)
+
+
+def test_home_cache_keys_follow_place_and_timezone():
+    first = Here('home',40.76,-73.99,'America/New_York')
+    moved = Here('home',48.86,2.36,'Europe/Paris')
+    rezoned = Here('home',40.76,-73.99,'UTC')
+    for base in ('wx','aq','pollen:2026-11-29'):
+        assert sources._cache_key(base,first) != sources._cache_key(base,moved)
+        assert sources._cache_key(base,first) != sources._cache_key(base,rezoned)
+
+
+def test_pollen_uses_the_same_place_for_cache_and_outgoing_request(monkeypatch,tmp_path):
+    first=Here('home',40.76,-73.99,'America/New_York')
+    moved=Here('home',48.86,2.36,'Europe/Paris')
+    current=[first];sent=[]
+    monkeypatch.setattr(sources,'home_here',lambda:current[0])
+    monkeypatch.setattr(sources,'place_known',lambda:True)
+    monkeypatch.setattr(sources,'env_key',lambda key:'invented-key')
+    monkeypatch.setattr(sources,'_dev_server',lambda:False)
+    monkeypatch.setattr(sources,'_fetch_pollen_raw',lambda lat,lon,key: sent.append((lat,lon)) or {'dailyInfo':[{}]})
+    def cached(key,fetch,**kwargs):
+        current[0]=moved  # a location save while a queued source request is starting
+        return fetch(),{}
+    monkeypatch.setattr(sources,'cached',cached)
+    sources.get_pollen_days()
+    assert sent==[(40.76,-73.99)]
+
+
+def test_context_refuses_a_response_if_the_location_changed_while_loading(client,monkeypatch):
+    from dataclasses import replace
+    before=server.CFG
+    after=replace(before,place=replace(before.place,name='Paris',lat=48.86,lon=2.36,timezone='Europe/Paris'),road=None,roads=())
+    captured=[]
+    monkeypatch.setattr(sources,'smoke_status',lambda *args,**kwargs:sources.no_smoke())
+    def weather(here=None):
+        captured.append(here)
+        server.use_config(after)
+        return {'current':{'temperature_2m':21}}
+    monkeypatch.setattr(sources,'get_open_meteo_data',weather)
+    try:
+        response=client.get('/api/context')
+        assert response.status_code==409
+        assert captured[0].lat==before.place.lat and captured[0].tz==before.place.timezone
     finally:
         server.use_config(before)
