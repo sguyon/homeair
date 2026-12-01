@@ -212,9 +212,13 @@ def test_appliances_default_to_none_without_a_home_section():
 
 def test_appliances_from_the_home_section():
     one = EXAMPLE.replace('appliances = []', 'appliances = ["ac_dry"]')
-    assert load_config({"CONFIG_TOML": one}).appliances == ("ac_dry",)
+    cfg = load_config({"CONFIG_TOML": one})
+    assert cfg.appliances == ("ac_dry",)
+    assert public_view(cfg)["appliances"] == ["ac_dry"]
     none = EXAMPLE.replace('appliances = []', "appliances = []")
-    assert load_config({"CONFIG_TOML": none}).appliances == ()
+    cfg = load_config({"CONFIG_TOML": none})
+    assert cfg.appliances == ()
+    assert public_view(cfg)["appliances"] == []
 
 
 def test_unknown_appliance_is_named():

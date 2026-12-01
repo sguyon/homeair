@@ -4,6 +4,11 @@
 (function (root) {
   'use strict';
 
+  const LABEL_GAP = 8; // px between a chart annotation and its point.
+  const ICON_LABEL_GAP = 11; // px between the sun/UV icon and its caption.
+  const LABEL_LINE_GAP = 14; // px between chart text baselines so indoor/model annotations cannot overlap.
+  const LABEL_CHAR_WIDTH = .58; // Conservative average glyph width relative to the annotation font size.
+
   // ── pure helpers (tested in tests/summary.test.mjs) ──
   // An ISO time as hours on the chart's axis: the hour of t0 plus the hours since t0 (so midnight is 24, not 0).
   const hourOfIso = iso => { const m = /T(\d\d):(\d\d)/.exec(iso); return m ? +m[1] + +m[2] / 60 : 0; };
@@ -59,26 +64,137 @@
 
   const INFO = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4" stroke-linecap="round"/><circle cx="8" cy="4.9" r=".9" fill="currentColor" stroke="none"/></svg>';
   // a tap target that opens a sentence over what's below; body is HTML
-  // label: what the tap target names for screen readers and shows on hover (a profile icon: "Toddler: Stale indoors")
+  // label: what the tap target names for screen readers and shows on hover (a profile icon: "Kids: Indoor CO₂ above limit")
   const popHtml = (summary, body, cls = '', label = '') => `<details class="sx-why"><summary${cls ? ` class="${cls}"` : ''} aria-label="${label ? esc(label) : 'Why'}"${label ? ` title="${esc(label)}"` : ''}>${summary}</summary><p>${body}</p></details>`;
   const tone = n => n.ok === true ? 'ok' : n.ok === false ? 'warn' : 'muted';
-  // the profiles, always there but quiet: three icons in the header line, a dot for the state; a tap opens the sentence
-  const profilesHeadHtml = profiles => `<span class="sx-nh">${(profiles || []).map(n => popHtml(
-    `<i>${PROFILE_ICON[n.id] || ''}<b></b></i>`, `<strong>${esc(n.name)}: ${esc(n.state)}.</strong> ${esc(n.why)}`, `sx-nh-i ${tone(n)}`,
-    `${n.name}: ${n.state}`)).join('')}</span>`;
-  // on an item, its profile's icon and state take the (i)'s place and open the item's why, then the profile's sentence
-  const itemProfileHtml = (it, profiles) => {
-    if (!it.why) return '';
+  // Display words describe a reading or activity; the server's profile state remains unchanged.
+  function profileView(n) {
+    const state = n.state || '', f = n.facts || {};
+    const pollen = f.pollen_index > n.limits?.pollen?.value ? 'above limit' : 'at limit';
+    const states = {
+      toddler: { 'Needs an indoor monitor':'Indoor monitor needed', 'Dirty outside':'Outdoor PM2.5 peak above limit',
+        'No reading':'No CO₂ reading', 'Stale indoors':'Indoor CO₂ above limit',
+        'Stale last night':'CO₂ above limit last night', 'Fresh indoors':'Indoor CO₂ within limit' },
+      sinus: { 'Damp + pollen':'High humidity and pollen ' + pollen, 'Too damp':'Humidity above range', 'Too dry':'Humidity below range',
+        'Pollen high':'Pollen ' + pollen, 'Pollen low':'Pollen below limit', 'All fine':'Humidity within range', 'No reading':'Reading unavailable' },
+      runner: { 'Skip for now':'Skip the run for now', 'Go easy':'Keep the run light', 'Clean air':'Outdoor PM2.5 within limit', 'No reading':'No outdoor PM2.5 data' },
+      asthma: { 'Above ideal inside':'Humidity above limit', 'Particles high indoors':'Indoor PM2.5 above limit',
+        'No current indoor particle reading':'No current indoor PM2.5 reading', 'No current reading':'Current readings needed', 'Clear for now':'Particles and humidity within limits' },
+      over65: { 'Room too cold':'Room temperature below range', 'Room too warm':'Room temperature above range',
+        'No temperature warning':'Room temperature within range', 'No current indoor temperature':'No current room temperature' },
+    };
+    let label = states[n.id]?.[state] || state, why = n.why;
+    if (n.id === 'sinus' && /^Pollen at /.test(state)) label = 'Pollen ' + pollen;
+    if (n.id === 'runner' && state.startsWith('Avoid ')) {
+      label = state.replace('Avoid ', 'Avoid running ');
+      const line = n.limits?.pm;
+      why = 'Outdoor PM2.5 is forecast above ' + (line?.source === 'household' ? 'the running limit you set' : 'the running limit') +
+        (line?.value != null ? ' of ' + line.value + ' µg/m³' : '') + ' during ' + state.slice(6) + '.';
+    }
+    if (n.id === 'asthma' && /^Over .+ outside$/.test(state)) label = 'Outdoor PM2.5 above limit';
+    if (n.id === 'toddler' && state === 'Dirty outside') {
+      const line = n.limits?.pm_high;
+      const owner = line?.source === 'household' ? 'the alert level you set' : 'the Kids alert level';
+      why = 'Current or forecast outdoor PM2.5 exceeds ' + owner + (line?.value != null ? ' of ' + line.value + ' µg/m³' : '') + '.';
+    }
+    if (n.id === 'sinus' && (state.startsWith('Pollen ') || state === 'Damp + pollen') && f.pollen_index != null && n.limits?.pollen?.value != null) {
+      const line = n.limits.pollen, relation = f.pollen_index > line.value ? 'above' : f.pollen_index === line.value ? 'at' : 'below';
+      why = 'Pollen is ' + f.pollen_index + ' of 5 today, ' + relation + ' ' +
+        (line.source === 'household' ? 'the limit you set' : 'the Allergies limit') + ' of ' + line.value + '.';
+      if (state === 'Damp + pollen') why += ' Indoor humidity is also above its range.';
+      else if (state === 'Pollen low' && f.rh != null) why += ' Indoor humidity is within its range.';
+    }
+    return { label, why };
+  }
+  // Profile icons retain their overall state; their explanations name the relevant measurement.
+  const profilesHeadHtml = profiles => `<span class="sx-nh">${(profiles || []).map(n => {
+    const v = profileView(n);
+    return popHtml(`<i>${PROFILE_ICON[n.id] || ''}<b></b></i>`, `<strong>${esc(n.name)}: ${esc(v.label)}.</strong> ${esc(v.why)}`,
+      `sx-nh-i ${tone(n)}`, `${n.name}: ${v.label}`);
+  }).join('')}</span>`;
+  function itemProfileLabel(it, person) {
+    const f = it.facts || {};
+    let condition;
+    if (it.id === 'traffic') condition = 'Possible exhaust';
+    else if (it.id === 'pollen') condition = f.pollen_index > f.limit ? 'Above limit' : 'At limit';
+    else if (it.id === 'rh') condition = f.dry ? 'Below range' : 'Above range';
+    else if (it.id === 'indoor_temp') condition = f.state === 'cold' ? 'Below range' : 'Above range';
+    else if (['pm','indoor_pm','co2'].includes(it.id)) condition = 'Above limit';
+    else condition = profileView(person).label;
+    return person.name + ' · ' + condition;
+  }
+  // On an item, name the person and this reading’s condition; keep the explanation local to this item.
+  const itemProfileHtml = (it, profiles, opts = {}) => {
+    const why = opts.why ?? it.why;
+    if (!why) return '';
     const n = (profiles || []).find(x => x.id === it.profile);
-    if (it.limit_source === 'household') return popHtml('You set this', esc(it.why), 'sx-nchip');
-    if (!n) return popHtml(INFO, esc(it.why));
-    return popHtml(`${PROFILE_ICON[n.id] || ''}${esc(n.state)}`,
-      `${esc(it.why)}<span class="sx-nl"><strong>${esc(n.name)}:</strong> ${esc(n.why)}</span>`, `sx-nchip ${tone(n)}`);
+    const measurement = (it.forecast ? 'forecast ' : '') + (it.label || it.id || 'this reading');
+    if (it.limit_source === 'household') return popHtml('You set this', esc(why), 'sx-nchip', 'You set this, ' + measurement);
+    if (!n) return popHtml(INFO, esc(why), '', 'Why: ' + measurement);
+    const label = opts.profileLabel || itemProfileLabel(it, n);
+    const style = ['pm','co2','rh','pollen','traffic','indoor_pm','indoor_temp'].includes(it.id) ? 'warn' : tone(n);
+    return popHtml(`${PROFILE_ICON[n.id] || ''}${esc(label)}`,
+      esc(why), `sx-nchip ${style}`, label + ', ' + measurement);
   };
 
-  // chart labels: a label that would run past the chart's right edge (R) ends just before its point instead
-  const fitLabel = (x, text, R, size = 10.5) => { const w = text.length * size * .58;
-    return x + 8 + w <= R ? { x: x + 8, anchor: 'start' } : { x: x - 8, anchor: 'end' }; };
+  // Presentation only: keep the server's facts/actions and distinguish measurements from estimates.
+  function itemView(it, profiles, source, now) {
+    const f = it.facts || {};
+    const owner = (profiles || []).find(p => it.limit_source === 'profile:' + p.id);
+    const v = { label: it.label, num: it.num, unit: it.unit, context: it.ctx, action: it.action?.text,
+      when: staleWhen(it.action, now), why: it.why, concise: false, profileLabel: null };
+    const since = f.since?.replace(/^yesterday (.+)$/, '$1 yesterday');
+    if (it.id === 'pm' && it.forecast && f.peak_at) {
+      if (f.pm_now != null) v.context = 'Peak at ' + f.peak_at + ' · ' + Math.round(f.pm_now) + ' now';
+      if (owner && f.limit != null && f.pm > f.limit) {
+        const current = f.pm_now == null ? '' : Math.round(f.pm_now) + ' ' + it.unit;
+        let origin = current ? 'Outdoor PM2.5 is ' + current + ' now. ' : '';
+        if (source?.kind === 'model') origin = 'Outdoor PM2.5 is a model estimate for your area. ';
+        else if (source?.kind === 'monitor') {
+          const name = 'the public monitor' + (source.name ? ' at ' + source.name : '') +
+            (source.distance_km != null ? ' (' + source.distance_km + ' km away)' : '');
+          origin = current ? 'The current reading of ' + current + ' comes from ' + name + '. ' : 'The forecast uses readings from ' + name + '. ';
+        } else if (source?.kind === 'area') origin = 'The estimate uses readings from ' + (source.area_count ? source.area_count + ' ' : '') + 'public monitors near you. ';
+        v.why = origin + 'The forecast peak of ' + it.num + ' ' + it.unit + ' at ' + f.peak_at + ' is above the ' + owner.name + ' alert level of ' + f.limit + '.';
+        v.concise = true;
+      }
+    } else if (it.id === 'co2') {
+      if (f.limit != null && since) v.context = 'Above ' + f.limit + ' since ' + since;
+      // The Kids short label omits the ten-minute duration prescribed by summary.action_for.
+      if (v.action === 'Air out') v.action = 'Open a window for 10 min';
+      if (f.limit != null && since && it.num != null) {
+        let timing = '';
+        if (f.clean_at && v.when?.includes(f.clean_at)) timing = ', when outdoor particle levels are forecast to drop';
+        else if (f.dirty_at && v.when?.includes(f.dirty_at)) timing = ', when outdoor particle levels are forecast to rise';
+        v.why = 'Indoor CO₂ is ' + it.num + ' ppm and has been above ' + f.limit + ' ppm since ' + since + '.' +
+          (v.action ? ' ' + v.action + (v.when ? ' ' + v.when : '') + timing + '.' : '');
+        v.concise = true;
+      }
+    } else if (it.id === 'rh' && f.limit != null && f.rh > f.limit) {
+      v.context = 'Above the ' + f.limit + '% limit';
+      v.why = 'Indoor humidity is ' + f.rh + '%, above the ' + f.limit + '% limit.' +
+        (f.drier_out === false ? ' The outdoor air is too damp to dry the room.' : '') +
+        (v.action ? ' ' + v.action + (v.when ? ' ' + v.when : '') + '.' : '');
+      v.concise = true;
+    } else if (it.id === 'pollen' && f.pollen_index != null && f.limit != null) {
+      const kind = f.pollen_type || 'pollen';
+      v.label = kind.toLowerCase() === 'pollen' ? 'Pollen' : kind[0].toUpperCase() + kind.slice(1) + ' pollen';
+      v.unit = '/5'; v.context = (owner ? owner.name + ' limit ' : 'Your limit ') + f.limit;
+      if (f.airing_when && v.action === 'Keep windows shut' && it.action.when === 'today') v.action = 'After airing, keep windows shut';
+      v.why = 'The pollen index covers the whole day.' + (f.airing_when ? ' A short airing ' + f.airing_when + ' is the exception.' : ' The window advice applies throughout the day.');
+      v.concise = true;
+    }
+    return v;
+  }
+
+  // Prefer the point's side when it fits; use the plot's full width when neither side has room.
+  const fitLabel = (x, text, R, size = 10.5, preferEnd = false) => {
+    const width = text.length * size * LABEL_CHAR_WIDTH;
+    if (preferEnd && x - LABEL_GAP >= width) return { x: x - LABEL_GAP, anchor: 'end' };
+    if (x + LABEL_GAP + width <= R) return { x: x + LABEL_GAP, anchor: 'start' };
+    if (x - LABEL_GAP >= width) return { x: x - LABEL_GAP, anchor: 'end' };
+    return { x: 0, anchor: 'start' };
+  };
   // the humidity label sits under its dot, unless the CO₂ label (above the CO₂ dot, same end of the chart) is there
   const rhLabelY = (co2LabelY, rhDotY) => { const y = rhDotY + 14;
     return co2LabelY == null || Math.abs(y - co2LabelY) >= 12 ? y : Math.min(rhDotY - 7, co2LabelY - 13); };
@@ -103,7 +219,7 @@
   const kickHtml = (label, profiles, showLabel = true) =>
     `<div class="sx-kick">${showLabel ? `<span>${esc(label)}</span>` : '<span></span>'}${profilesHeadHtml(profiles)}</div>`;
 
-  const api = { tempText, appNow, readingsNow, pmPastSvg, kickHtml, hoursOf, lerp, shareOfLimit, fmtClock, staleWhen, summaryCurrent, advanceRead, tipSide, hourLabel, profilesHeadHtml, itemProfileHtml, fitLabel, rhLabelY, peakAhead, rewire };
+  const api = { tempText, appNow, readingsNow, pmPastSvg, kickHtml, hoursOf, lerp, shareOfLimit, fmtClock, staleWhen, summaryCurrent, advanceRead, tipSide, hourLabel, profilesHeadHtml, itemProfileHtml, itemView, profileView, fitLabel, rhLabelY, peakAhead, rewire };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ── drawing ──
@@ -154,13 +270,26 @@
        <clipPath id="sx-above"><rect x="0" y="-10" width="${w}" height="${yl + 10}"/></clipPath>`;
     let g = `<rect class="sx-chart-past" x="0" y="${top}" width="${xn}" height="${P + 12}" fill="${css('--tile')}" opacity=".8"/>`;
     const lab = (xx, yy, s, col, anchor = 'start') => { g += `<text class="sx-chart-label sx-chart-halo${col === warn ? ' is-warn' : ''}" x="${xx}" y="${yy}" font-size="10.5" font-weight="600" fill="${col}" text-anchor="${anchor}" stroke="${card}" stroke-width="3" paint-order="stroke">${esc(s)}</text>`; };
+    const iconLab = (point, y, text, color) => {
+      const shift = ICON_LABEL_GAP - LABEL_GAP, f = fitLabel(point, text, R - shift);
+      lab(f.x + (f.anchor === 'start' ? shift : -shift), y, text, color, f.anchor);
+    };
     if (pm.length > 1) {
       const area = ps => `${path(ps, c.lim.pm)} L ${x(ps[ps.length - 1][0])} ${bot} L ${x(ps[0][0])} ${bot} Z`;
       if (c.pmPast.length > 1) {
         // the model's label sits over the line where there's room under the FORECAST caption, else under it
         const x0 = x(c.pmPast[0][0]), under = c.pmPast.filter(p => x(p[0]) <= x0 + MODEL_LABEL_W).map(p => ys(p[1] / c.lim.pm));
         const hi = Math.min(...under), lo = Math.max(...under);
-        const ly = hi - 7 >= MODEL_LABEL_TOP ? hi - 7 : Math.min(bot - 4, lo + 15);
+        let ly = hi - 7 >= MODEL_LABEL_TOP ? hi - 7 : Math.min(bot - 4, lo + 15);
+        if (c.pmModel && c.co2.length) {
+          const co2 = c.co2[c.co2.length - 1], over = co2[1] > c.lim.co2;
+          const co2Y = ys(co2[1] / c.lim.co2) + (over ? -7 : 14);
+          if (Math.abs(ly - co2Y) < LABEL_LINE_GAP) ly = co2Y + LABEL_LINE_GAP;
+          if (c.rh.length) {
+            const rh = c.rh[c.rh.length - 1], rhY = rhLabelY(over ? co2Y : null, ys(rh[1] / c.lim.rh));
+            if (Math.abs(ly - rhY) < LABEL_LINE_GAP) ly = rhY + LABEL_LINE_GAP;
+          }
+        }
         g += pmPastSvg(c.pmModel ? 'model' : '', path(c.pmPast, c.lim.pm), area(c.pmPast),
           { x: (x0 + 2).toFixed(1), y: ly.toFixed(1) }, { fill: PM_COL, muted: css('--muted'), card });
       }
@@ -183,17 +312,23 @@
       const [tc, vc] = c.co2[c.co2.length - 1], over = vc > c.lim.co2, y = ys(vc / c.lim.co2);
       g += `<circle class="sx-chart-point" cx="${x(tc)}" cy="${y}" r="3.5" fill="${over ? warnFill : css('--ink')}" stroke="${card}" stroke-width="1.5"/>`;
       const txt = `CO₂ inside ${Math.round(vc).toLocaleString('en-US')}`;
-      if (over) { lab(x(tc) - 7, y - 7, txt, warn, 'end'); co2LabY = y - 7; } else lab(x(tc) + 7, y + 14, txt, css('--soft'));
+      const f = fitLabel(x(tc), txt, R, 10.5, over);
+      lab(f.x, over ? y - 7 : y + 14, txt, over ? warn : css('--soft'), f.anchor);
+      if (over) co2LabY = y - 7;
     }
     if (c.rh.length) {
       const [tr, vr] = c.rh[c.rh.length - 1];
-      lab(x(tr) - 7, rhLabelY(co2LabY, ys(vr / c.lim.rh)), `Humidity ${Math.round(vr)}%`, css('--soft'), 'end');
+      const txt = `Humidity ${Math.round(vr)}%`, f = fitLabel(x(tr), txt, R, 10.5, true);
+      lab(f.x, rhLabelY(co2LabY, ys(vr / c.lim.rh)), txt, css('--soft'), f.anchor);
     }
     if (pm.length) {
       // label the peak in the outlook hours (a past spike stays visible, and the readout gives its value)
       const pk = peakAhead(c.pmPast, c.pmFc, c.now);
       if (pk && pk[1] > c.lim.pm) {
-        const txt = `PM2.5 outside ${Math.round(pk[1])}${c.cause ? ' · ' + c.cause : ''}`, f = fitLabel(x(pk[0]), txt, R);
+        const base = `PM2.5 outside ${Math.round(pk[1])}`;
+        const full = base + (c.cause ? ' · ' + c.cause : '');
+        const txt = full.length * 10.5 * LABEL_CHAR_WIDTH <= R ? full : base;
+        const f = fitLabel(x(pk[0]), txt, R);
         lab(f.x, ys(pk[1] / c.lim.pm) - 3, txt, warn, f.anchor);
       }
       else lab(R - 2, ys(pm[pm.length - 1][1] / c.lim.pm) - 5, 'PM2.5 outside', css('--muted'), 'end');
@@ -207,12 +342,12 @@
       const xa = x(u.a), xb = x(u.b), xm = (xa + xb) / 2;
       g += `<rect x="${xa}" y="${axisY - 2}" width="${xb - xa}" height="4" rx="2" fill="#e8b04d" opacity=".7"/>`;
       g += `<g transform="translate(${xm} ${axisY - 11})" fill="none" stroke="#d48a1e" stroke-width="1.4" stroke-linecap="round"><circle class="sx-chart-knockout" r="9" fill="${card}" stroke="none"/><circle r="2.8"/><path d="M0-6.5v1.6M0 4.9v1.6M-6.5 0h1.6M4.9 0h1.6M-4.6-4.6l1.1 1.1M3.5 3.5l1.1 1.1M-4.6 4.6l1.1-1.1M3.5-3.5l1.1-1.1"/></g>`;
-      lab(xm + 11, axisY - 7, `UV ${u.m}`, css('--muted'));
+      iconLab(xm, axisY - 7, `UV ${u.m}`, css('--muted'));
     }
     for (const e of c.sun) {
       const xe = x(e.t), arrow = e.kind === 'Sunrise' ? 'M0 -2.5V-8M-2.3 -5.8 0 -8 2.3 -5.8' : 'M0 -8V-2.5M-2.3 -4.7 0 -2.5 2.3 -4.7';
       g += `<g transform="translate(${xe} ${axisY - 1})" fill="none" stroke="#d48a1e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><title>${e.kind} ${e.s}</title><circle class="sx-chart-knockout" r="10" fill="${card}" stroke="none"/><path d="M-6.5 4.5h13"/><path d="M-3.8 4.5a3.8 3.8 0 0 1 7.6 0"/><path d="${arrow}"/></g>`;
-      lab(xe + 11, axisY - 6, e.s, css('--muted'));
+      iconLab(xe, axisY - 6, e.s, css('--muted'));
     }
     const rainy = c.hours.some(hh => hh.pop);
     for (const hh of c.hours) {
@@ -286,13 +421,13 @@
     el.__hoverAt = frac => { const r = svg.getBoundingClientRect(); show({ clientX: r.left + frac * geo.R }); };
   }
 
-  function itemHtml(it, now, profiles) {
-    const when = staleWhen(it.action, now);
+  function itemHtml(it, now, profiles, source) {
+    const v = itemView(it, profiles, source, now);
     return `<div class="sx-row" data-item-id="${esc(it.id)}">
-      <div class="sx-lab"><span>${it.key ? `<i class="sx-key ${it.key}${it.forecast ? ' fc' : ''}"></i>` : ''}${esc(it.label)}${it.forecast ? ' · <span class="sx-fct">forecast</span>' : ''}</span>${itemProfileHtml(it, profiles)}</div>
-      ${it.num == null ? '' : `<div class="sx-num">${esc(it.num)}${it.unit ? `<small>${esc(it.unit)}</small>` : ''}</div>`}
-      <div class="sx-ctx">${esc(it.ctx)}</div>
-      ${it.action && it.action.text ? `<div class="sx-do">${esc(it.action.text)}${when ? ` <span class="sx-when">· ${esc(when)}</span>` : ''}</div>` : ''}
+      <div class="sx-lab"><span>${it.key ? `<i class="sx-key ${it.key}${it.forecast ? ' fc' : ''}"></i>` : ''}${esc(v.label)}${it.forecast ? ' · <span class="sx-fct">forecast</span>' : ''}</span>${itemProfileHtml(it, profiles, v)}</div>
+      ${v.num == null ? '' : `<div class="sx-num">${esc(v.num)}${v.unit ? `<small>${esc(v.unit)}</small>` : ''}</div>`}
+      <div class="sx-ctx">${esc(v.context)}</div>
+      ${v.action ? `<div class="sx-do">${esc(v.action)}${v.when ? ` <span class="sx-when">${esc(v.when)}</span>` : ''}</div>` : ''}
     </div>`;
   }
 
@@ -305,7 +440,7 @@
     const showLabel = opts.label !== false;
     let html = !profilesEl ? kickHtml(s.label, s.profiles, showLabel) : showLabel ? kickHtml(s.label, null) : '';
     if (s.items && s.items.length) {
-      html += `<div class="sx-items n${s.items.length}">${s.items.map(it => itemHtml(it, now, s.profiles)).join('')}</div>`;
+      html += `<div class="sx-items n${s.items.length}">${s.items.map(it => itemHtml(it, now, s.profiles, opts.outdoorSource)).join('')}</div>`;
       if (s.also) html += `<div class="sx-also">${esc(s.also)}</div>`;
     } else if (s.empty_home) {
       const monitors = root.APP?.setup_edit
@@ -324,7 +459,6 @@
     const showChart = !s.empty_home || [tl.co2, tl.rh, tl.pm.past, tl.pm.fc, tl.sun, tl.uv, tl.night].some(points => points?.length)
       || tl.hours.some(hour => hour.temp != null || hour.pop);
     if (showChart) html += '<div class="sx-tl"></div>';
-    if (!root.APP?.public && (root.APP?.roads || []).some(r => r.on && r.found === 'auto')) html += '<p class="around-note">Roads © OpenStreetMap contributors</p>';
     el.innerHTML = html;
     if (showChart) {
       const tlEl = el.querySelector('.sx-tl'), c = prep(s);

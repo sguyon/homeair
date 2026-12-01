@@ -86,7 +86,7 @@ def test_closed_home_pill_has_no_profile_icons(client):
     """The closed Home pill shows the monitors and the avatar; the profiles are in the summary and the Home menu.
     The pill still names them for screen readers."""
     html = client.get("/").get_data(as_text=True)
-    pill = re.search(r'<summary class="custom-top">(.*?)</summary>', html, re.S).group(1)
+    pill = re.search(r'<summary class="custom-top"[^>]*>(.*?)</summary>', html, re.S).group(1)
     assert "data-profile=" not in pill
     assert 'id="vsum-hw"' in pill
     assert '<span class="vh" data-app="profiles-label"></span>' in pill

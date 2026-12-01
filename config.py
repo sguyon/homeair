@@ -991,6 +991,7 @@ def public_view(cfg: Config, root: Path = ROOT) -> dict:
                                                       # file order), each with `on`: an index here is the route's ?i=
         "profiles": dict(cfg.profiles),
         "profile_choices": [{'id': key, **spec} for key, spec in profile_rules.REGISTRY.items()],
+        "appliances": list(cfg.appliances),
         "stove": cfg.stove,
         "limits": dict(cfg.limits),
         "pollen_seasons": list(cfg.pollen_seasons),

@@ -72,6 +72,7 @@ function applyConfig() {
     'place': el => { el.textContent = PUB ? PUB.street || '' : HOME_NAME; el.title = el.textContent; el.hidden = !!PUB && !PUB.street; },   // the pill: a monitor's street (full text on hover when cut)
     'home-name': el => { if (PUB) el.textContent = PUB.name; el.title = el.textContent; },   // the pill names the monitor, not "Home"
     'road-card': el => { el.hidden = !road && !PUB; },   // a public monitor shows the road as Off, like pollen
+    'home-location': el => { el.textContent = place.name || 'No location added.'; },
     'map-home': el => { set(el, 'href', links.map_home); el.textContent = HOME_NAME; if (!links.map_home) { el.removeAttribute('target'); el.removeAttribute('title'); } },   // no place, no map to open
     'nearby-about': el => { el.textContent = `Other AirGradient monitors around ${HOME_NAME}.`; },
     'forecast': el => { set(el, 'href', links.forecast); set(el, 'title', links.forecast && `Hourly forecast for ${HOME_NAME}, National Weather Service`); if (!links.forecast) el.removeAttribute('target'); },
@@ -88,7 +89,7 @@ function applyConfig() {
       el.textContent = on.length ? (on.length === 1 ? 'Profile: ' : 'Profiles: ') + on.join(', ') : '';
     },
     'profiles-heading': el => { el.textContent = Object.values(profiles).filter(Boolean).length === 1 ? 'Profile' : 'Profiles'; },
-    'monitors-heading': el => { if (PUB) el.textContent = 'Monitor'; },   // a public monitor is one monitor, and not yours
+    'monitors-heading': el => { el.textContent = PUB ? 'Monitor' : 'Monitors'; },   // a public monitor is one monitor, and not yours
     'road-only': el => { el.hidden = !road; },
     'smoke-about': el => { el.textContent = smokeText(place.region); },
     'smoke-card-about': el => { el.textContent = smokeMapText(place.region); },
@@ -132,7 +133,6 @@ function applyConfig() {
   if (outRow) { outRow.querySelector('.pr-t b').textContent = OUT_ROW; outRow.querySelector('.pr-t em').textContent = outWords(); }
 }
 
-const ROAD_SWITCH_NOTE = 'Road switches work on the computer Home Air runs on. Ask your agent: "Turn off the BQE in Home Air".';
 // A loopback URL is required by the server too; the POST remains the authority (containers also refuse it).
 let roadsReadOnly = !!APP.now || !!PUB || !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 let roadSwitchBusy = false;
@@ -149,20 +149,19 @@ function renderAround() {
   const box = $('around-roads'); if (!box) return;
   const focusedKey = box.contains(document.activeElement) ? document.activeElement.dataset.roadKey : null;
   $('around-you').hidden = !!PUB;
-  const roads = PUB ? [] : APP.roads || [], current = state.ctx?.roads || [];
+  const roads = PUB ? [] : APP.roads || [];
   box.innerHTML = roads.map((road, i) => {
-    const reaching = road.on && current.some(r => r.index === i && r.reaching);
-    return `<label class="around-road${road.on ? '' : ' off'}${roadsReadOnly ? ' readonly' : ''}"><span>${esc(aroundLine(road))}${reaching ? '<em class="around-reaching">Reaches you now</em>' : ''}</span>` +
-      `<input type="checkbox" role="switch" data-road-index="${i}" data-road-key="${esc(road.key || '')}" aria-label="Follow ${esc(road.name)}"${road.on ? ' checked' : ''} aria-disabled="${roadsReadOnly || roadSwitchBusy || !road.key}"></label>`;
-  }).join('') + (aroundStatus(APP.roads_status) ? `<p class="around-note">${esc(aroundStatus(APP.roads_status))}</p>` : '') +
-    (roads.some(r => r.found === 'auto') ? '<p class="around-note">Roads © OpenStreetMap contributors</p>' : '');
-  const note = $('around-note'); note.textContent = roadsReadOnly && roads.length ? ROAD_SWITCH_NOTE : '';
+    return `<label class="around-road${road.on ? '' : ' off'}${roadsReadOnly ? ' readonly' : ''}"><span><b>${esc(cap(road.name))}</b>${road.band ? `<span class="road-distance">${esc(road.band)}</span>` : ''}<span class="nb-road-reason" id="nb-road-reason-${i}" data-road-reason="${i}" hidden></span></span>` +
+      `<input type="checkbox" role="switch" data-road-index="${i}" data-road-key="${esc(road.key || '')}" aria-label="Follow ${esc(road.name)}"${road.on ? ` checked aria-describedby="nb-road-reason-${i}"` : ''} aria-disabled="${roadsReadOnly || roadSwitchBusy || !road.key}"></label>`;
+  }).join('') + (aroundStatus(APP.roads_status) ? `<p class="around-note">${esc(aroundStatus(APP.roads_status))}</p>` : '');
+  $('around-note').textContent = '';
   box.querySelectorAll('[data-road-index]').forEach(input => {
     // aria-disabled keeps keyboard focus while saving or when the server refuses changes.
     input.addEventListener('click', event => { if (input.getAttribute('aria-disabled') === 'true') event.preventDefault(); });
     input.addEventListener('change', () => switchRoad(Number(input.dataset.roadIndex), input.checked));
     if (focusedKey && input.dataset.roadKey === focusedKey) input.focus({ preventScroll: true });
   });
+  if (typeof NBMAP !== 'undefined') NBMAP.refreshRoadWords();
 }
 async function switchRoad(index, on) {
   if (roadSwitchBusy || roadsReadOnly || !APP.roads[index]?.key) return;
@@ -194,6 +193,7 @@ async function switchRoad(index, on) {
   }
 }
 applyConfig();
+if (typeof HomeAirPanel !== 'undefined') HomeAirPanel.init(APP);
 renderRoadsRow();
 renderAround();
 if ($('nb-credit')) $('nb-credit').innerHTML = creditHtml(!!APP.now);   // the demo's line, or AirGradient's credit
@@ -652,7 +652,7 @@ function renderNeighborhood() {
   const readingsStatus = $('nb-readings-status');
   readingsStatus.hidden = !!rows.length;
   if (rows.length) {
-    $('nb-readings-label').textContent = cached ? 'Last available readings' : others.length ? 'Nearby monitor readings' : PUB ? 'This monitor’s reading' : 'Your monitor’s reading';
+    $('nb-readings-label').textContent = cached ? 'Last available readings' : others.length ? 'Nearby monitors' : PUB ? 'This monitor' : 'Your monitor';
     $('nb-readings-count').textContent = ` · ${count}`;
   } else readingsStatus.textContent = status + '.';
   if (!rows.length) {
@@ -677,22 +677,59 @@ function renderNeighborhood() {
   showFindings();
 }
 
-// The map's words (mock 114): the headline above the map, the wind first in the key, the roads' names and the kinds
-// of exhaust drawn now, then one line per road under the key. No roads (or a public monitor's page): none of them.
+// Road estimates use the selected source hour's wind and flags; settings remain available independently.
 function renderRoadWords(roads, wind, forecastTime = null) {
-  const head = $('nb-headline'), list = $('nb-roads');
-  const when = forecastTime ? 'at that hour' : 'now';
-  head.textContent = roadsHeadline(roads, wind);
-  head.hidden = !head.textContent;
-  const arrow = deg => `<svg viewBox="0 0 16 16" aria-hidden="true" style="transform:rotate(${deg + 180}deg)"><path d="M8 2v12M8 2 4 6M8 2l4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const head = $('nb-exhaust'), message = $('nb-road-message'), deck = $('nb-deck');
+  if (!head || !deck) return;
+  const configured = PUB ? [] : (APP.roads || []).length ? APP.roads : APP.road ? [{ ...APP.road, on: true }] : [];
+  const listed = configured.length > 0, followed = configured.some(road => road.on);
+  const likely = roads.filter(road => road.reaching), focus = likely[0] || roads[0];
+  const applicable = likely.length ? likely : roads;
+  const roadName = focus?.name || configured.find(road => road.on)?.name;
+  const word = !followed ? 'No roads included' : !wind ? 'Wind unavailable' :
+    !focus ? 'Estimate unavailable' : likely.length ? 'May reach home' : 'Not expected at home';
+  // Map info is useful even when this home follows no roads.
+  head.hidden = false;
+  if (message) message.hidden = !followed;
+  deck.hidden = !followed;
+  $('nb-headline').dataset.state = likely.length && wind ? 'reach' : 'neutral';
+  $('nb-road-state').textContent = word;
+  $('nb-road-name').textContent = followed && roadName ? ' · ' + cap(roadName) +
+    (applicable.length > 1 ? ' + ' + (applicable.length - 1) + (applicable.length > 2 ? ' roads' : ' road') : '') : '';
+  const directional = wind && windKey(wind).split(' · ');
+  const shortWind = wind ? ({
+    north:'N','north-east':'NE',east:'E','south-east':'SE',south:'S','south-west':'SW',west:'W','north-west':'NW'
+  }[directional[0].replace('Wind from the ','')] || directional[0]) : '';
   const keyWind = $('nb-key-wind');
-  keyWind.hidden = !(roads.length && wind); keyWind.innerHTML = keyWind.hidden ? '' : `${arrow(wind.from)}<span>${esc(windKey(wind))}</span>`;
-  $('nb-key-road').hidden = !roads.length; $('nb-key-road-names').textContent = roadKeyNames(roads);
-  $('nb-key-reach').hidden = !(wind && roads.some(r => plumeKind(r) === 'reach'));
-  $('nb-key-away').hidden = !(wind && roads.some(r => ['away', 'far', 'near'].includes(plumeKind(r))));
-  const lines = roads.map(r => [r, roadLine(r, wind, TZ, when)]).filter(([, t]) => t);
-  list.innerHTML = lines.map(([r, t]) => `<li><b>${esc(cap(r.name))}:</b> ${esc(t)}</li>`).join(''); list.hidden = !lines.length;
-  $('nb-road-details').hidden = !lines.length;
+  if (wind) {
+    keyWind.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true" style="transform:rotate(' + (wind.from + 180) +
+      'deg)"><path d="M8 2v12M8 2 4 6M8 2l4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+      '<span aria-hidden="true">From ' + esc(shortWind) + ' · ' + Math.round(wind.kmh) + ' km/h</span><span class="vh">' + esc(windKey(wind)) + '</span>';
+  } else keyWind.textContent = 'Wind unavailable';
+  $('nb-road-cause').textContent = !followed ? 'Include a road to see estimates.' : !wind ? 'No wind data for this time.' :
+    !focus ? 'No road estimate is available for this time.' :
+    focus.reaching && focus.why === 'calm' ? 'Calm air before sunrise keeps exhaust low.' :
+    focus.reaching ? 'Wind carries exhaust toward home.' :
+    focus.light_wind ? 'Light wind keeps exhaust close to the road.' :
+    focus.toward_home ? (focus.busy_source === 'slow' ? 'Traffic is moving freely.' : 'Outside the road’s busy hours.') :
+    focus.far_toward ? 'Exhaust thins out before it reaches home.' : 'Wind carries exhaust away.';
+  const when = forecastTime ? 'at ' + clockAt(forecastTime, TZ) : 'now';
+  const estimates = new Map(roads.map(road => [road.index, { road, text: roadLine(road, wind, TZ, when) }]));
+  // The context sorts reaching roads first. Match the original settings index, even for roads with the same name.
+  for (const label of $('around-roads')?.querySelectorAll('[data-road-reason]') || []) {
+    const index = Number(label.dataset.roadReason), estimate = estimates.get(index);
+    const reason = configured[index]?.on ? estimate?.text : '';
+    label.textContent = reason ? cap(reason) : '';
+    label.hidden = !reason;
+    label.classList.toggle('reaching', !!reason && estimate.road.reaching);
+    estimates.delete(index);
+  }
+  // A legacy road without a switch still gets its explanation below the map.
+  const lines = [...estimates.values()].filter(estimate => estimate.text);
+  const list = $('nb-roads');
+  list.innerHTML = lines.map(({ road, text }) => `<li><b>${esc(cap(road.name))}:</b> ${esc(text)}</li>`).join('');
+  list.hidden = !lines.length;
+  $('nb-road-details').hidden = !listed && !roads.length;
 }
 
 // The findings block between the road lines and the table: the neighbors' line, hidden when empty (no empty gap).
@@ -1046,7 +1083,7 @@ function reveal() {   // a short fade on the summary's items as they arrive
 }
 
 // the summary card: no TODAY label (the heading above has it); the profile icons go in the card's header strip
-const SUMMARY_OPTS = () => ({ label: false, profilesEl: $('s-profiles') });
+const SUMMARY_OPTS = () => ({ label: false, profilesEl: $('s-profiles'), outdoorSource: state.read?.outdoor_source });
 const summaryPopOpen = () => !!document.querySelector('#summary details[open], #s-profiles details[open]');
 
 function renderRead(r, stale, why) {
@@ -1061,7 +1098,8 @@ function renderRead(r, stale, why) {
   if (revealNext) { revealNext = false; reveal(); }
   armSummaryExpiry(r);
   $('s-by').textContent = '';
-  $('s-tag-t').textContent = 'Summary';
+  const summaryTitle = r.summary?.label || 'Today';
+  $('s-tag-t').textContent = summaryTitle;
   if ($('s-ago')) { $('s-ago').dataset.at = Date.parse(r.generated_at) || +readingsNow(); agoTick(); }
   if ($('s-src')) $('s-src').dataset.when = r.clock ? `Written ${r.clock} ·\u00a0` : '';   // the banner's status line: when, then the sources
   const note = $('stale-note');
@@ -1420,23 +1458,17 @@ if ('serviceWorker' in navigator) {
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && view.open) close(true); });
 })();
 
-// The summary byline shows its sources as a small stack of the Home panel's icons: gray at rest, in color and fanned out on hover,
-// with a dot on any source that isn't answering, and a card listing each source with its live status.
+// The Today byline counts enabled sources and notes any that are not answering.
 const SOURCES = [['AirGradient ONE', 'one', 'Your indoor monitor'], NO_OUTDOOR ? [OUT_ROW, 'openair', OUT_ROW] : ['AirGradient Open Air', 'openair', PUB ? 'This monitor' : 'Your outdoor monitor'],
   ['Open-Meteo', 'wx', 'Weather · Open-Meteo'], ['Google Pollen', 'pollen', 'Pollen · Google'], ['NOAA HMS', 'smoke', 'Smoke · NOAA'],
   ...(followedRoads().length ? [['Roads', 'bqe', 'Roads · OpenStreetMap']] : [])]
   .filter(([, id]) => sourcesOn(SRC_ON, followedRoads().length > 0, !NO_INDOOR).includes(id) && !(NO_PLACE && id === 'wx'));   // what the config turned off is not listed or counted
 function renderSources() {
   const box = $('s-src'); if (!box) return;
-  const rows = [...document.querySelectorAll('.blocks .pr')];
-  const icon = name => { const li = rows.find(r => { const b = r.querySelector('.pr-t b'); return b && b.textContent === name; }); return li ? li.querySelector('.pr-ic').innerHTML : ''; };
   const st = id => { const el = $('st-' + id); return el ? { tone: (el.className.match(/\b(good|warn|bad|neutral)\b/) || [])[1] || '', text: el.textContent.trim() } : { tone: '', text: '' }; };
-  // the byline says how many sources, and how many aren't answering; the card on hover lists them
+  // The byline keeps the source count; detailed statuses remain in Your home.
   const down = SOURCES.filter(([, id]) => /warn|bad/.test(st(id).tone)).length;
   box.innerHTML = `<span class="s-src-n">from ${SOURCES.length} sources${down ? `<em> · ${down} not answering</em>` : ''}</span>`;
-  const list = $('s-src-list');
-  if (list) list.innerHTML = SOURCES.map(([name, id, label]) => { const x = st(id);
-    return `<span class="s-src-row"><span class="s-src-ic">${icon(name)}</span><span>${esc(label)}</span><em class="${x.tone}">${esc(x.text || '…')}</em></span>`; }).join('');
 }
 renderSources();
 

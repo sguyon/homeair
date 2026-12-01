@@ -314,7 +314,7 @@
           gl.useProgram(this.program);gl.bindBuffer(gl.ARRAY_BUFFER,this.buffer);
           gl.enableVertexAttribArray(this.point);gl.vertexAttribPointer(this.point,4,gl.FLOAT,false,24,0);
           gl.enableVertexAttribArray(this.style);gl.vertexAttribPointer(this.style,2,gl.FLOAT,false,24,16);
-          const u=this.uniforms,angle=(scene.wind+180)*Math.PI/180;
+          const u=this.uniforms,angle=((input.visualWind?.() ?? scene.wind)+180)*Math.PI/180;
           gl.uniformMatrix4fv(u.matrix,false,matrix);gl.uniform2f(u.origin,origin.x,origin.y);
           // Mercator y increases southwards; weather bearings increase clockwise from north.
           gl.uniform2f(u.wind,Math.sin(angle),-Math.cos(angle));gl.uniform1f(u.time,this.time);
@@ -383,7 +383,7 @@
       if(!visible()||paused||!layer){if(layer)layer.opacity=reduced.matches?0:SETTLED_ALPHA;return;}
       let last=performance.now(),painted=last;const token=version;
       const tick=now=>{if(token!==version||!settled||paused||!visible()){raf=null;return;}
-        ambientTime+=(now-last)/FRAME_MS*SETTLED_SPEED;last=now;
+        ambientTime+=(now-last)/FRAME_MS*SETTLED_SPEED*(input.visualSpeed?.() ?? 1);last=now;
         if(now-painted>=AMBIENT_FRAME_MS){layer.time=ambientTime;layer.opacity=SETTLED_ALPHA;layer.reveal=1;layer.settled=1;map.triggerRepaint();painted=now;}
         raf=requestAnimationFrame(tick);};
       raf=requestAnimationFrame(tick);

@@ -1349,16 +1349,15 @@ test('the Sources label names only the sources that are on', () => {
   assert.equal(home.sourcesLabel({ smoke: false, pollen: false }, false), 'Sources: your 2 monitors and weather. Open to see them.');
 });
 
-test('home menu has no editing controls (configuration is done in the config file, not the page)', () => {
+test('home menu edits open the matching setup section, including equipment', () => {
   const html = readFileSync(new URL('index.html', root), 'utf8');
-  const js = readFileSync(new URL('static/app.js', root), 'utf8');
-  const css = readFileSync(new URL('static/app.css', root), 'utf8');
-  for (const [name, text] of [['index.html', html], ['app.js', js]]) {
-    for (const bad of ['Add a source', 'Disconnect', '>Edit<', 'class="x"', 'class="add"', 'class="edit"', 'pr-add', 'Coming later']) {
-      assert.ok(!text.includes(bad), `${name} still contains ${bad}`);
-    }
+  const panel = html.slice(html.indexOf('id="home-panel"'), html.indexOf('id="home-source-state"'));
+  for (const [label, step, anchor] of [['location', 'location', ''], ['profiles', 'profiles', ''], ['equipment', 'profiles', '#equipment-choices'], ['monitors', 'monitors', '']]) {
+    assert.ok(panel.includes(`href="/setup?step=${step}&amp;return=home${anchor}" aria-label="Edit ${label}">Edit</a>`));
   }
-  assert.doesNotMatch(css, /\.edit\b|button\.x\b|\.pr-add\b|button\.add\b/);
+  assert.match(panel, /id="home-equipment"[^>]* hidden/);
+  assert.match(panel, /Connect an AI assistant/);
+  assert.doesNotMatch(panel, /class="home-setup"|Add a source|Disconnect|Coming later/);
 });
 
 // AirGradient's public data is CC-BY-SA 4.0: the neighborhood's footer says so; each owner is named in their open row (Task 6d).
@@ -1435,7 +1434,7 @@ test('the road label says what kind of road it is', async () => {
   const roads = [{ key: 'first', name: 'First', on: true }, { key: 'second', name: 'Second', on: true }];
   const app = { roads, roads_status: 'ok' };
   const source = readFileSync(new URL('static/app.js', root), 'utf8');
-  const runtime = runInNewContext(source.slice(source.indexOf('const ROAD_SWITCH_NOTE'), source.indexOf('\napplyConfig();')) +
+  const runtime = runInNewContext(source.slice(source.indexOf('let roadsReadOnly'), source.indexOf('\napplyConfig();')) +
     '\n({ renderAround, switchRoad })', {
     APP: app, PUB: false, location: { hostname: 'localhost' }, document,
     $: id => nodes[id], state: { ctx: null }, ...home, esc: String,
@@ -1472,20 +1471,57 @@ test('the road label says what kind of road it is', async () => {
   assert.equal(inputs[0].getAttribute('aria-disabled'), 'true');
 });
 
-test('Around you attaches the reaching badge to the matching route among same-named roads', () => {
-  const box = { innerHTML: '', contains: () => false, querySelectorAll: () => [] };
-  const nodes = { 'around-roads': box, 'around-you': {}, 'around-note': {} };
-  const roads = [{ name: 'B 1', key: 'west', on: true }, { name: 'Off road', key: 'off', on: false },
+test('road switches keep their settings and explain the selected forecast hour by route index', () => {
+  const configured = [{ name: 'B 1', key: 'west', on: true }, { name: 'Off road', key: 'off', on: false },
     { name: 'B 1', key: 'south', on: true }];
-  const current = [{ index: 2, name: 'B 1', reaching: true }, { index: 0, name: 'B 1', reaching: false }];
+  const roads = [{ index: 2, name: 'B 1', reaching: true }, { index: 0, name: 'B 1', reaching: false, toward_home: true }];
+  const now = { roads, wind: { from: 135, kmh: 9 }, time: null };
+  const future = { roads: [{ ...roads[0], reaching: false }, { ...roads[1], busy_source: 'slow' }],
+    wind: { from: 270, kmh: 16 }, time: '2026-11-26T16:00:00Z' };
+  let selected = now, notes, markup;
+  const box = {
+    contains: () => false,
+    querySelectorAll: selector => selector === '[data-road-reason]' ? notes : [],
+    set innerHTML(html) {
+      markup = html;
+      notes = [...html.matchAll(/data-road-reason="(\d+)"/g)].map(([, id]) => ({
+        dataset: { roadReason: id }, classList: { toggle() {} }
+      }));
+    }
+  };
+  const nodes = { 'around-roads': box };
+  const $ = id => nodes[id] ??= { dataset: {} };
   const source = readFileSync(new URL('static/app.js', root), 'utf8');
-  runInNewContext(source.slice(source.indexOf('const ROAD_SWITCH_NOTE'), source.indexOf('\napplyConfig();')) + '\nrenderAround();', {
-    APP: { roads }, PUB: false, location: { hostname: 'localhost' }, document: { activeElement: null },
-    $: id => nodes[id], state: { ctx: { roads: current } }, ...home, esc: String,
+  const switches = source.slice(source.indexOf('let roadsReadOnly'), source.indexOf('\napplyConfig();'));
+  const words = source.slice(source.indexOf('function renderRoadWords('), source.indexOf('// The findings block'));
+  const runtime = runInNewContext(switches + words + '\n({renderAround, renderRoadWords})', {
+    APP: { roads: configured }, PUB: false, TZ: 'America/New_York', location: { hostname: 'localhost' },
+    document: { activeElement: null }, $, ...home, esc: String,
+    NBMAP: { refreshRoadWords() { runtime.renderRoadWords(selected.roads, selected.wind, selected.time); } }
   });
-  const badges = [...box.innerHTML.matchAll(/<label\b[^>]*>(.*?)<\/label>/g)]
-    .map(([, row]) => row.includes('around-reaching'));
-  assert.deepEqual(badges, [false, false, true]);
+  runtime.renderAround();
+  assert.match(notes[0].textContent, /outside its busy hours now/);
+  assert.equal(notes[1].hidden, true);
+  assert.match(notes[2].textContent, /north-west, toward your home/);
+  const initialSwitches = markup;
+  selected = future;
+  runtime.renderRoadWords(selected.roads, selected.wind, selected.time);
+  assert.match(notes[0].textContent, /no traffic jam on it at 11 AM/);
+  assert.match(notes[2].textContent, /east, away from you/);
+  assert.equal($('nb-roads').hidden, true);
+  assert.equal(markup, initialSwitches, 'scrubbing keeps the same switch inputs and their checked states');
+  runtime.renderAround(); // a settings redraw during a forecast restores the selected reasons
+  assert.match(notes[0].textContent, /11 AM/);
+  selected = now;
+  runtime.renderRoadWords(now.roads, now.wind);
+  assert.match(notes[0].textContent, /outside its busy hours now/);
+  assert.match(notes[2].textContent, /toward your home/);
+  assert.equal(notes[1].textContent, '');
+  assert.deepEqual(configured.map(r => r.on), [true, false, true]);
+  notes.length = 0; // no switch controls for a legacy road
+  runtime.renderRoadWords(now.roads, now.wind);
+  assert.equal($('nb-roads').hidden, false);
+  assert.match($('nb-roads').innerHTML, /north-west, toward your home/);
 });
 
 test('the top of the comfortable humidity band comes from the config', () => {
@@ -1535,22 +1571,25 @@ test('PM2.5 words compare the rounded reading, like the server', () => {
 // The Home menu's rows: no (i) buttons; a source row explains itself on hover, focus or a tap, like the profile chips.
 test('home menu rows carry their explanation as a row tooltip, not an (i) button', () => {
   const html = readFileSync(new URL('index.html', root), 'utf8');
-  const css = readFileSync(new URL('static/app.css', root), 'utf8');
+  const css = readFileSync(new URL('static/home-panel.css', root), 'utf8');
   const lists = [...html.matchAll(/<ul class="plist">([\s\S]*?)<\/ul>/g)].map(m => m[1]);
-  assert.equal(lists.length, 2);
+  assert.equal(lists.length, 3);
   const rows = lists.flatMap(l => l.split(/(?=<li class="pr)/).filter(r => r.startsWith('<li')));
   assert.equal(rows.length, 7);
   for (const row of rows) assert.doesNotMatch(row, /class="q"|class="bubble"|pr-a/);
   const monitors = lists[0].split(/(?=<li class="pr)/).filter(r => r.startsWith('<li'));
   for (const row of monitors) assert.doesNotMatch(row, /tabindex|pr-tip/);   // nothing to explain, no empty tooltip
   const sources = lists[1].split(/(?=<li class="pr)/).filter(r => r.startsWith('<li'));
-  assert.equal(sources.length, 5);
+  assert.equal(sources.length, 4);
+  assert.match(lists[2], /data-app="roads-only"/);
+  assert.match(html, /class="blocks home-source-state"[^>]* hidden inert/);
   for (const row of sources) {
     const id = (row.match(/^<li class="pr has-tip"[^>]* tabindex="0" aria-describedby="(tip-\w+)"/) || [])[1];
     assert.ok(id, `row not focusable or not described: ${row.slice(0, 80)}`);
     assert.match(row, new RegExp(`<span class="pr-tip" id="${id}" role="tooltip"`));
   }
-  assert.match(css, /\.pr\.has-tip:hover \.pr-tip, \.pr\.has-tip:focus \.pr-tip \{ display: block; \}/);
+  assert.match(css, /\.home-panel \.pr-tip, \.home-panel \[data-tip\]::after \{ display: none !important; \}/);
+  assert.match(css, /\.home-tooltip \{ position: fixed;/);
   assert.doesNotMatch(css, /\.pr-a\b/);
 });
 
@@ -1869,8 +1908,13 @@ test('neighborhood: the map and road details stay visible, nearby readings have 
   const at = k => html.indexOf(k);
   assert.ok(at('id="nb-headline"') < at('id="nb-map"') && at('id="nb-map"') < at('id="nb-key-wind"') && at('id="nb-key-wind"') < at('lg-you')
     && at('lg-you') < at('id="nb-roads"') && at('id="nb-roads"') < at('id="nb-readings"'));
-  const readings = html.match(/<details class="nb-readings" id="nb-readings" hidden>([\s\S]*?)<\/details>/)?.[1];
+  const readings = html.match(/<details\b[^>]*\bid="nb-readings"[^>]*>([\s\S]*?)<\/details>/)?.[1];
   assert.match(readings, /<summary>[\s\S]*id="nb-readings-count"[\s\S]*id="nb-find"[\s\S]*class="nbt"[\s\S]*id="nb-more"[\s\S]*id="nb-credit"/);
+  for (const id of ['nb-road-details', 'nb-readings']) {
+    const summary = html.match(new RegExp('<details\\b[^>]*id="' + id + '"[^>]*>\\s*<summary>([\\s\\S]*?)</summary>'))?.[1];
+    assert.match(summary, /class="nb-disclosure-chevron"/);
+    assert.doesNotMatch(summary, /<button|>View<|>Hide</);
+  }
   assert.doesNotMatch(html, /nb-wind|roads-map-legend|data-app="road-why"/);
   assert.match(html, /PM2\.5<span class="nb-unit">µg\/m³<\/span>/);   // the unit moved from the header to the column
   // nearby off: the one-line note sits outside the hidden card
@@ -1887,7 +1931,7 @@ test('nbMoreText: the collapsed button says how many more and how many monitors 
 
 // ── The map's first view: the nearest neighbors in view, centered on the block (map.js create) ──
 // map.js runs in a sandbox with a fake MapLibre that records the camera it's asked for.
-async function mapWith(others, width, roads = [], view = null, geometry = null) {
+async function mapWith(others, width, roads = [], view = null, geometry = null, forecast = null) {
   const vm = require('node:vm');
   const rec = { jumps: [], asks: [], routes: [], eases: [] };
   const events = new EventTarget(), observers = [];
@@ -1897,6 +1941,8 @@ async function mapWith(others, width, roads = [], view = null, geometry = null) 
     return Object.assign(target, { dataset: {}, children: [], classList: { add: noop, toggle: noop },
       style: { setProperty: noop }, offsetWidth: 100, offsetHeight: 30, querySelectorAll: () => [],
       setAttribute: noop, getAttribute: noop, contains: () => false, focus: noop,
+      querySelector: () => el(), getBoundingClientRect: () => ({ left: 0, width }),
+      setPointerCapture: noop, hasPointerCapture: () => false,
       append(...nodes) { this.children.push(...nodes); for (const node of nodes) if (node && typeof node === 'object') node.parent = this; },
       replaceChildren() { this.children = []; },
       remove() { this.parent.children = this.parent.children.filter(node => node !== this); },
@@ -1913,7 +1959,9 @@ async function mapWith(others, width, roads = [], view = null, geometry = null) 
     layers = new globalThis.Map();
     sources = new globalThis.Map();
     events = new globalThis.Map();
-    addControl() {} once() {} resize() {} stop() {} easeTo(camera) { rec.eases.push(camera); } moveLayer() {} setPaintProperty() {} setLayoutProperty() {}
+    addControl() {} once() {} resize() {} stop() {} triggerRepaint() {} easeTo(camera) { rec.eases.push(camera); } moveLayer() {}
+    setPaintProperty(id, key, value) { (this.getLayer(id).paint ??= {})[key] = value; }
+    setLayoutProperty(id, key, value) { (this.getLayer(id).layout ??= {})[key] = value; }
     on(name, callback) { if (typeof callback === 'function') this.events.set(name, callback); }
     fire(name, event) { this.events.get(name)?.(event); }
     addLayer(layer) { this.layers.set(layer.id, layer); }
@@ -1932,7 +1980,7 @@ async function mapWith(others, width, roads = [], view = null, geometry = null) 
   }
   const nodes = new globalThis.Map([['nb-map', box]]);
   const node = id => {
-    if (!nodes.has(id) && geometry) nodes.set(id, el());
+    if (!nodes.has(id) && (geometry || forecast)) nodes.set(id, el());
     return nodes.get(id) || null;
   };
   const document = { documentElement: el(), body: el(), createElement: el, createElementNS: el, createTextNode: x => x,
@@ -1947,6 +1995,21 @@ async function mapWith(others, width, roads = [], view = null, geometry = null) 
     HomeAirSetup: { state: APP, step: 'location' },
     fetch: async url => { rec.routes.push(url); return { ok: true, json: async () => geometry?.[Number(url.split('=').at(-1))] || [] }; },
     apiUrl: x => x, selfWords: home.selfWords, bearingIn: home.bearingIn, nbPm: home.nbPm, plumeKind: home.plumeKind, Promise };
+  if (forecast) {
+    let nextFrame = 0;
+    const queue = new globalThis.Map();
+    rec.tick = now => {
+      for (const [id, callback] of [...queue]) { queue.delete(id); callback(now); }
+    };
+    ctx.window.addEventListener = noop;
+    Object.assign(ctx, {
+      appNow: () => new Date(forecast.now), performance: { now: () => 0 },
+      matchMedia: () => ({ matches: !!forecast.reduced, addEventListener: noop }),
+      requestAnimationFrame: callback => { queue.set(++nextFrame, callback); return nextFrame; },
+      cancelAnimationFrame: id => queue.delete(id), clearTimeout: noop,
+      ResizeObserver: class { observe() {} }
+    });
+  }
   if (geometry) {
     // Real route/illustration math, with the WebGL renderer and browser event loop at the boundary.
     ctx.window.HomeAirMapReveal = { ...require('../static/map-reveal.js'), create: (_map, options) => { rec.scene = options; } };
@@ -1964,9 +2027,73 @@ async function mapWith(others, width, roads = [], view = null, geometry = null) 
     rec.map.fire('style.load');
     observers.forEach(update => update());
     Object.assign(rec, { ctx, node });
-  } else ctx.NBMAP.update(you, others, null, [], view);
+  } else {
+    ctx.NBMAP.update(you, others, forecast?.wind || null, [], view, forecast?.hours || []);
+    if (forecast) {
+      await new Promise(r => setTimeout(r, 0));
+      rec.map.fire('style.load');
+      Object.assign(rec, { ctx, node });
+    }
+  }
   return new Promise(r => setTimeout(() => r(rec), 0));
 }
+test('scrubbing hides current measurements, blends adjacent hours and snaps to a supplied forecast', async () => {
+  const hour = 3600000;
+  const now = Date.parse('2026-11-26T08:00:00Z');
+  const hours = [1, 4].map(h => ({ time: new Date(now + h * hour).toISOString(), wind_direction: 90, wind_speed: 12, roads: [] }));
+  const forecast = { now, hours, wind: { from: 0, kmh: 12 } };
+  const { ctx, node, map, tick } = await mapWith([], 400, [{ name: 'Main', on: true }], null, null, forecast);
+  const slider = node('nb-forecast'), play = node('nb-map-motion');
+  const fire = (type, props) => slider.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), props));
+  const point = x => ({ isPrimary: true, button: 0, pointerId: 2, clientX: x });
+  const opacity = id => map.getLayer(id).paint['raster-opacity'];
+  assert.equal(play.disabled, false);
+  fire('pointerdown', point(25));
+  assert.equal(slider.value, hour / 4);
+  assert.equal(map.getLayer('mons').layout.visibility, 'none');
+  assert.equal(opacity('plume-next'), .25);
+  fire('pointermove', point(75));
+  fire('pointerup', point(75));
+  tick(200);
+  assert.equal(slider.value, hour);
+  assert.equal(slider.dataset.sourceHour, hours[0].time);
+  fire('pointerdown', point(220)); // The three-hour gap has no hourly data to blend.
+  assert.deepEqual([opacity('plume'), opacity('plume-next')].sort(), [0, 1]);
+  fire('pointercancel', point(220));
+  tick(200);
+  assert.equal(slider.value, hour);
+  fire('keydown', { key: 'End' });
+  assert.equal(slider.dataset.sourceHour, hours[1].time);
+  node('nb-now').click();
+  assert.equal(slider.value, 0);
+  assert.equal(map.getLayer('mons').layout.visibility, 'visible');
+  play.click();
+  tick(875);
+  assert.equal(slider.value, hour / 2);
+  ctx.document.hidden = true;
+  ctx.document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(play.dataset.playing, 'false');
+  assert.equal(slider.value, 0);
+
+  // Future snapshots expire when the live clock advances. Now follows the last refresh.
+  forecast.now += 2 * hour;
+  ctx.NBMAP.update(null, [], forecast.wind, [], null, hours);
+  assert.equal(slider.max, 2 * hour);
+  assert.equal(slider.value, 0);
+});
+
+test('reduced motion keeps manual hour selection and disables forecast playback', async () => {
+  const now = Date.parse('2026-11-26T08:00:00Z');
+  const hours = [{ time: '2026-11-26T09:00:00Z', wind_direction: null, wind_speed: null, roads: [] }];
+  const { node, ctx } = await mapWith([], 400, [{ name: 'Main', on: true }], null, null, { now, hours, reduced: true });
+  assert.equal(node('nb-map-motion').disabled, true);
+  node('nb-forecast').dispatchEvent(Object.assign(new Event('keydown'), { key: 'ArrowRight' }));
+  assert.equal(node('nb-forecast').dataset.sourceHour, hours[0].time);
+  ctx.NBMAP.update(null, [], null, [], null, []);
+  assert.equal(node('nb-timeline').hidden, true);
+  assert.equal(node('nb-timeline-note').hidden, false);
+});
+
 test('the setup map loads geometry for every listed road without turning their switches on', async () => {
   const roads = [{ key: 'on', name: 'Followed', on: true }, { key: 'off', name: 'Listed', on: false }];
   const rec = await mapWith([], 1200, roads, { center: [100.48, 13.75], zoom: 12.7 });

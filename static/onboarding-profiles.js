@@ -4,6 +4,7 @@
   const S = HomeAirSetup, state = S.state;
   const icons = { toddler: 'child', asthma: 'asthma', sinus: 'sinus', over65: 'heat', runner: 'runner', dehumidifier: 'drop', ac_dry: 'ac', gas: 'gas' };
   const equipment = [['dehumidifier', 'Dehumidifier', 'When to dry the room.'], ['ac_dry', 'AC dry mode', 'Dry mode without a dehumidifier.'], ['gas', 'Gas stove', 'Cooking as a possible particle source.']];
+  const focusEquipment = location.hash === '#equipment-choices';
   let bound = false;
   function choice(key, title, description, group, selected) {
     const label = document.createElement('label'); label.className = 'setup-choice';
@@ -34,4 +35,11 @@
     });
   };
   S.profiles = { enter(step) { if (step === 'profiles') S.renderProfiles(); } };
+  document.addEventListener('DOMContentLoaded', () => {
+    if (!focusEquipment || S.step !== 'profiles') return;
+    const section = document.querySelector('.setup-equipment');
+    section.tabIndex = -1;
+    section.scrollIntoView({ block: 'center', behavior: 'instant' });
+    section.focus({ preventScroll: true });
+  });
 })();

@@ -117,14 +117,14 @@ var SKY = (() => {
   const activeKind = kind => conditions.some(c => c.kind === kind);
 
   function syncAirButtons() {
-    const host = $('sky-conditions');
+    const host = $('sky-conditions'), previewGroup = host.parentElement?.classList.contains('sky-effect-previews') ? host.parentElement : null;
     for (const [kind, parts] of airButtons) if (!activeKind(kind)) { parts.button.remove(); airButtons.delete(kind); }
     if (!activeKind('exhaust')) dropWindPill();
     for (const [index, condition] of conditions.entries()) {
       let parts = airButtons.get(condition.kind);
       if (!parts) {
         const button = document.createElement('button'), icon = document.createElement('span'), label = document.createElement('span');
-        button.type = 'button'; button.className = 'cap-i cap-air'; button.dataset.skyPlay = condition.kind;
+        button.type = 'button'; button.className = previewGroup ? 'cap-air' : 'cap-i cap-air'; button.dataset.skyPlay = condition.kind;
         icon.className = 'cap-air-icon'; icon.setAttribute('aria-hidden', 'true'); label.className = 'cap-air-label';
         button.appendChild(icon); button.appendChild(label); host.appendChild(button);
         parts = { button, icon, label }; airButtons.set(condition.kind, parts);
@@ -132,14 +132,16 @@ var SKY = (() => {
       const { button, icon, label } = parts, playing = playingKind === condition.kind;
       const order = [...host.children].filter(el => !el.classList.contains('cap-ex-wind'));   // the exhaust's wind pill sits outside the conditions' order
       if (order[index] !== button) host.insertBefore(button, order[index] || null);
-      if (label.textContent !== condition.label) label.textContent = condition.label;
+      const labelText = previewGroup && condition.kind === 'pollen' ? 'Pollen' : condition.label;
+      if (label.textContent !== labelText) label.textContent = labelText;
       const symbol = playing ? '■' : '▶'; if (icon.textContent !== symbol) icon.textContent = symbol;
       const name = `${playing ? 'Stop' : 'Play'} ${condition.label} effect`;
       if (button.getAttribute('aria-label') !== name) button.setAttribute('aria-label', name);
       if (button.getAttribute('aria-pressed') !== String(playing)) button.setAttribute('aria-pressed', String(playing));
       button.disabled = !airEnabled();
-      if (condition.kind === 'exhaust') exhaustWind(button, host);
+      if (condition.kind === 'exhaust') exhaustWind(button, previewGroup ? $('sky-cap') : host);
     }
+    if (previewGroup) previewGroup.hidden = !conditions.length;
     fitCap();
   }
   // The exhaust's wind, beside its word (mock 109 round 4): an arrow pointing where the wind blows (north up, as on the map),
@@ -172,7 +174,8 @@ var SKY = (() => {
       windPill = { el, arrow, words, map };
     }
     const { el, arrow, words, map } = windPill, kids = [...host.children], next = kids[kids.indexOf(button) + 1];
-    if (next !== el) host.insertBefore(el, next || null);
+    if (button.parentElement !== host) { if (el.parentElement !== host) host.appendChild(el); }
+    else if (next !== el) host.insertBefore(el, next || null);
     const point = COMPASS_POINTS[Math.round(v.dir / COMPASS_STEP) % COMPASS_POINTS.length], speed = Math.round(v.spd || 0);
     arrow.style.transform = `rotate(${Math.round((v.dir + 180) % 360)}deg)`;
     const text = `from ${point} · ${speed} km/h`, label = `Wind from the ${COMPASS[point]} at ${speed} km/h, carrying the exhaust${map ? '. Show it on the map' : ''}`;
