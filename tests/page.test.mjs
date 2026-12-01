@@ -1686,6 +1686,15 @@ test("the open menu's indoor row on a public monitor's page: greyed (off), Not s
   assert.equal(stale.text, 'Not answering · 2 min ago'); assert.match(stale.title, /Run \.\/homeair home-server again on your computer$/);
   assert.match(live.title, /^Last reading Nov 9, 6:58\sAM$/);
   assert.deepEqual(home.monitorRow(null, NOW, false, 'UTC'), { tone: 'bad', text: 'Offline', title: 'No reading', off: false });
+  const ago = minutes => ({ ...FRESH, timestamp: new Date(NOW - minutes * 60000).toISOString() });
+  assert.equal(home.monitorRow(ago(20), NOW, false, 'UTC').text, 'Late · 20 min');
+  assert.equal(home.monitorRow({ ...ago(60), stale: true }, NOW, false, 'UTC').text, 'Not answering · 1 h ago');
+  const expired = home.monitorRow({ ...ago(61), stale: true, fix: 'home_server' }, NOW, false, 'UTC');
+  assert.equal(expired.text, 'Offline');
+  assert.equal(expired.tone, 'bad');
+  assert.match(expired.title, /^Last reading/);
+  assert.match(expired.title, /Run \.\/homeair home-server again on your computer$/);
+  assert.equal(home.monitorRow({ stale: true }, NOW, false, 'UTC').text, 'Offline');
 });
 
 test('the neighborhood row for the shown monitor reads This on a public page, You at home', () => {
@@ -1880,7 +1889,7 @@ test('nbMoreText: the collapsed button says how many more and how many monitors 
 // map.js runs in a sandbox with a fake MapLibre that records the camera it's asked for.
 async function mapWith(others, width, roads = [], view = null, geometry = null) {
   const vm = require('node:vm');
-  const rec = { jumps: [], asks: [], routes: [] };
+  const rec = { jumps: [], asks: [], routes: [], eases: [] };
   const events = new EventTarget(), observers = [];
   const noop = () => {};
   const el = () => {
@@ -1904,7 +1913,7 @@ async function mapWith(others, width, roads = [], view = null, geometry = null) 
     layers = new globalThis.Map();
     sources = new globalThis.Map();
     events = new globalThis.Map();
-    addControl() {} once() {} resize() {} stop() {} easeTo() {} moveLayer() {} setPaintProperty() {} setLayoutProperty() {}
+    addControl() {} once() {} resize() {} stop() {} easeTo(camera) { rec.eases.push(camera); } moveLayer() {} setPaintProperty() {} setLayoutProperty() {}
     on(name, callback) { if (typeof callback === 'function') this.events.set(name, callback); }
     fire(name, event) { this.events.get(name)?.(event); }
     addLayer(layer) { this.layers.set(layer.id, layer); }
@@ -1975,9 +1984,33 @@ test('setup lists only the actual illustration source above the other same-named
   const row = list => node(list).children.map(item => item.children[0]);
   assert.deepEqual(row('location-roads').map(button => button.children[1].textContent), ['within 500 m · East']);
   assert.deepEqual(row('location-other-list').map(button => button.children[1].textContent), ['within 1 km · West']);
+  assert.equal(node('location-result').hidden, false);
+  assert.equal(node('location-replay').hidden, false);
+});
+test('setup keeps mapped roads in their disclosure without an empty exhaust result or replay', async () => {
+  const roads = [{ key: 'mapped', name: 'Mapped road', on: true, band: 'within 500 m', illustration: null }];
+  const { node, ctx } = await mapWith([], 390, roads, { point: [100.48, 13.75] }, [[[100.482, 13.749], [100.482, 13.751]]]);
+  assert.equal(node('location-result').hidden, true);
+  assert.equal(node('location-replay').hidden, true);
+  assert.equal(node('location-other-roads').hidden, false);
+  assert.equal(node('location-other-list').children.length, 1);
+  assert.equal(node('location-next').hidden, false);
+  ctx.document.dispatchEvent(new Event('homeair-map-illustration'));
+  assert.equal(node('location-result').hidden, true);
+  ctx.NBMAP.illustration = () => ({ mode: 'calm' });
+  ctx.document.dispatchEvent(new Event('homeair-map-illustration'));
+  assert.equal(node('location-result').hidden, false);
+  assert.equal(node('location-result-copy').textContent, 'Illustration: calm air before sunrise.');
+  assert.equal(node('location-replay').hidden, false);
+});
+test('setup keeps the unavailable-road-data explanation when there is no road list', async () => {
+  const { node } = await mapWith([], 390, [], { point: [100.48, 13.75] }, []);
+  assert.equal(node('location-result').hidden, false);
+  assert.equal(node('location-result-title').textContent, 'No mapped major roads nearby');
+  assert.equal(node('location-replay').hidden, true);
 });
 test('setup road buttons anchor their callout to the selected same-named geometry', async () => {
-  const { node, map } = await duplicateRoadMap();
+  const { node, map, eases } = await duplicateRoadMap();
   const buttons = ['location-roads', 'location-other-list'].flatMap(id => node(id).children.map(item => item.children[0]));
   buttons.find(button => button.children[1].textContent.endsWith('West')).click();
   assert.equal(node('nb-map').children[0]?.style.transform, 'translate(135px, 100px)');
@@ -1985,6 +2018,27 @@ test('setup road buttons anchor their callout to the selected same-named geometr
   buttons.find(button => button.children[1].textContent.endsWith('East')).click();
   assert.deepEqual(node('nb-map').children.map(child => child.style.transform), ['translate(215px, 100px)']);
   assert.deepEqual(Array.from(map.getFilter('setup-road-selection')).flat(), ['==', 'get', 'index', 1]);
+  assert.equal(eases.length, 0, 'an already-visible road does not move the camera');
+});
+test('selecting an off-screen setup road fits it with home without changing the tilt or the road switches', async () => {
+  const { node, map, ctx, eases } = await duplicateRoadMap();
+  const original = JSON.stringify(ctx.APP.roads);
+  map.project = () => ({ x: 500, y: 100 });
+  map.getCenter = () => ({ toArray: () => [100.48, 13.75] });
+  map.getZoom = () => 15.15; map.getPitch = () => 56; map.getBearing = () => -25;
+  ctx.document.body.dataset.revealing = 'true'; ctx.NBMAP.detail(1);
+  assert.equal(eases.length, 0, 'the automatic reveal keeps its planned camera');
+  ctx.document.body.dataset.revealing = 'false';
+  node('location-other-list').children[0].children[0].click();
+  assert.equal(eases.length, 1);
+  assert.ok(eases[0].zoom < 15.15 && eases[0].zoom > 0);
+  assert.equal(eases[0].duration, 0, 'the existing reduced-motion preference is honored');
+  assert.equal(eases[0].pitch, undefined, 'keep the current tilt');
+  assert.equal(eases[0].bearing, undefined, 'keep the current rotation');
+  assert.equal(JSON.stringify(ctx.APP.roads), original);
+  assert.deepEqual(Array.from(map.getFilter('setup-road-selection')).flat(), ['==', 'get', 'index', 0]);
+  node('location-other-list').children[0].children[0].click();
+  assert.equal(eases.length, 2, 'selecting the same road again after panning still brings it into view');
 });
 test('setup map hits pick the matching same-named line or point label', async () => {
   const rec = await duplicateRoadMap();

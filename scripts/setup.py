@@ -1447,8 +1447,11 @@ def one_run(env, root):
     print(f'Home Air is open at {opened}. Location, Profiles and Monitors are optional steps on the page.')
     if not has_saved_token(env, root) and not known_serials(root):
         # Written to the person, so an agent can pass it on as it is (SETUP.md) and someone running setup reads it the same way
-        print(f"Nothing is read yet: no AirGradient monitor answered on your Wi-Fi. The Monitors step shows how to add "
-              f"your AirGradient API token (about 1 min), or Skip opens the dashboard. {CONNECT_CMD} --wait checks whether a token is saved.")
+        manual = ("choose Add a monitor manually to enter its IP address or hostname, "
+                  if localnet.environment_blocker(env) is None else "")
+        print(f"Nothing is read yet: no AirGradient monitor answered on your Wi-Fi. In Monitors, {manual}"
+              f"add your AirGradient API token (about 1 min), or choose Skip to open the dashboard. "
+              f"{CONNECT_CMD} --wait checks whether a token is saved.")
         return 0
     if has_saved_token(env, root):
         try:

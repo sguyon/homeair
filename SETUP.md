@@ -2,7 +2,7 @@
 
 **Done when** `./homeair setup` ends with `Live OK` or "Nothing is read yet" (no monitor found; not a failure), and opens `/setup` for a new or unfinished home, or the dashboard for an existing home. The user can save or skip the optional browser steps.
 
-For a coding agent setting up Home Air for someone's home. Run the commands yourself. Steps 1 to 3 ask nothing. Location, profiles, equipment and the token are handled on the page; do not ask those questions again in chat. Don't change the app's code. Never ask for a key in chat, read or print `.env`, or commit private settings. Ask before changing a live service or account.
+For a coding agent setting up Home Air for someone's home. Run the commands yourself. Steps 1 to 3 ask nothing. Location, profiles, equipment, monitor addresses and the token are handled on the page; do not ask those questions again in chat. Don't change the app's code. Never ask for a key in chat, read or print `.env`, or commit private settings. Ask before changing a live service or account.
 
 One question per message, in plain words; wait for the answer. With a question tool, put the default first. Before the next question, say what you did with the answer. Don't ask what the user already said.
 
@@ -44,8 +44,8 @@ Its lines:
 - `indoor: found on your Wi-Fi, read directly`: read on the Wi-Fi once a minute. One monitor per kind is read: the one in `config.toml`, else the lowest serial. `Also found: … To read it instead: ./homeair monitors use <serial>`: run it if the user wants that one (it checks the monitor, saves with a backup, restarts the app). Firmware older than 3.1.4, or a model setup doesn't read: not read; tell the user.
 - `Settings: <path>`: the file written. An existing `config.toml` is first copied to `config.toml.bak-<time>`; the household's choices are kept.
 - `Started: http://localhost:5555`: the page's address (from port 5600 up if 5555 is taken). Use the address it prints.
-- `Nothing is read yet`: no monitor answered on the network. The Monitors step offers the token and Skip; the dashboard can open with no readings. Use the same page handoff in step 3, without asking for the token in chat.
-- `WSL can't find the monitors on your Wi-Fi` (also with `a container` or `Home Air on a hosted server`): automatic local discovery is unavailable there. WSL can read the account through a token; prepare Docker or a hosted server on the owner's computer (step 5). In a cloud sandbox, follow step 1.
+- `Nothing is read yet`: no monitor answered on the network. On the local Monitors page, use **Add a monitor manually** or the optional API token. **Skip** opens the dashboard with no readings. Use the same page handoff in step 3, without asking for the monitor address or token in chat.
+- `WSL can't find the monitors on your Wi-Fi` (also with `a container` or `Home Air on a hosted server`): automatic discovery and the manual connection form are unavailable there. WSL can read the account through a token; prepare Docker or a hosted server on the owner's computer (step 5). In a cloud sandbox, follow step 1.
 - `Waiting for the first reading on your Wi-Fi … press Allow`: Home Air started at login waits for macOS's prompt "Allow "uv" to find devices on local networks?". `No reading on your Wi-Fi after 60 s`: tell the user to turn on "uv" in System Settings › Privacy & Security › Local Network, then run `./homeair check`.
 - `Start at login isn't available here (…)`: the app stops when the computer restarts; say so. `./homeair start` starts it again.
 - `Problem:` or `Not live yet`: fix what the line says, then run the command again (safe to repeat).
@@ -56,7 +56,7 @@ With the token, Home Air matches monitors by serial and fills past readings; a W
 
 Pass on the address printed by the command, including its port. The app is running now and starts at login where supported. No monitor found is an incomplete home, not a failed installation.
 
-For a new home, say: "Home Air is open at <the printed /setup address>. Set your location, choose profiles and equipment, then check the detected monitors. Each step has Skip. The Monitors step also explains the optional AirGradient API token. Your choices are saved on this computer."
+For a new home, say: "Home Air is open at <the printed /setup address>. Set your location, choose profiles and equipment, then check your monitors. If a monitor was missed, the local Monitors page lets you add it by address. The AirGradient API token is optional. Each step has Skip. Your choices are saved on this computer."
 
 For an existing home, the command opens the dashboard and preserves its settings. Your home → Location, Profiles or Monitors opens the corresponding saved step. To resume an unfinished setup, open `http://localhost:<the printed port>/setup`. Never assume port 5555 if the command printed another port.
 
@@ -68,7 +68,11 @@ The page has three optional steps:
 
 1. **Location:** an exact address, neighborhood or landmark, such as **1475 Broadway, New York** or **Times Square, New York**. Suggestions send the text as the user types. Find saves a selected place and shows local conditions and nearby roads; Next opens Profiles after the user has watched or skipped the reveal. Use my location asks for browser permission. Exact coordinates stay on this computer and appear on the guarded local setup map; ordinary outside coordinate requests and the dashboard use coordinates rounded to about 1 km.
 2. **Profiles:** Kids, Asthma, Allergies, Over 65 and Runner adjust the limits and actions. Dehumidifier, AC dry mode and Gas stove describe available equipment; gas cooking is only a possible particle source. The user may choose none. Next saves the whole selection.
-3. **Monitors:** show selected monitors, their current reading and where it came from. Local API readings are collected while Home Air runs on this computer. An optional AirGradient API token adds available earlier readings (up to 7 days) and access from a hosted server. The page links to AirGradient settings, shows the short instructions and has a closed picture guide. The user pastes the token on that page, never in chat. Skip opens the dashboard even when no monitors are selected.
+3. **Monitors:** See the selected monitors, their current readings and where each reading came from. Local API readings are collected while Home Air runs on this computer. **Skip** opens the dashboard even when no monitors are selected.
+
+If discovery missed a monitor, choose **Add a monitor manually** on the local Monitors page. Enter the monitor's IPv4 address or hostname, then choose **Connect**. Home Air checks that the address is on your network and reads the serial, model, firmware and first reading through the Local API. The model determines whether the monitor is indoor or outdoor. Home Air reads one of each kind and does not replace a selected monitor through this form. The last working IP address stays in an owner-only file on this computer.
+
+An optional AirGradient API token adds available earlier readings (up to 7 days) and access from a hosted server. The page links to AirGradient settings and shows a picture guide. The user pastes the token on that page, never in chat.
 
 An accepted token stays saved if account matching or history loading needs recovery. The page lists actual account IDs when a choice is needed. Use the command it shows, such as `./homeair setup --indoor-id <id>`; never invent an ID. The command changes only that monitor and restarts/checks Home Air. Existing saved readings are kept.
 

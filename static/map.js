@@ -23,6 +23,7 @@ var NBMAP = (() => {
   const WORLD_MIN_ZOOM = -2, WORLD_ASPECT = 2.4; // a whole world on narrow maps, with a bounded crop on wide screens.
   const ROAD_HIT_PX = 9, CALLOUT_GAP = 18, EDGE_PX = 6; // touch tolerance, leader length, and map-edge clearance.
   const ROAD_SELECTION_WIDTH = { followed: 8, listed: 6 }; // px: outline outside either existing road stroke.
+  const ROAD_SELECTION_MS = 350; // milliseconds: gently fit an off-screen selected road without changing the view angle.
   const REVEAL_CALLOUT_GAP = 48; // px of clear ground around the source while the wind example plays.
   // the shown monitor's label: "You", or "This monitor" on a public monitor's page (not on an unknown monitor's, {id, error},
   // which shows the default sample instead)
@@ -312,6 +313,15 @@ var NBMAP = (() => {
     if (!map || document.body.dataset.mapReady !== '1') { dismissRoad(); return; }
     const row = setupView && nearbyRoadPoints().find(r => r.index === index);
     if (!row) { dismissRoad(); return; }
+    if (!automatic && window.HomeAirMapReveal?.inspectionZoom) {
+      const box = map.getContainer(), pixel = map.project(row.point);
+      if (pixel.x < EDGE_PX || pixel.y < EDGE_PX || pixel.x > box.clientWidth - EDGE_PX || pixel.y > box.clientHeight - EDGE_PX) {
+        const zoom = window.HomeAirMapReveal.inspectionZoom(map.getCenter().toArray(),
+          [setupView.point || setupView.center, row.point], box.clientWidth, box.clientHeight, map.getPitch(), map.getBearing());
+        if (Number.isFinite(zoom)) map.easeTo({ zoom: Math.min(map.getZoom(), zoom),
+          duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ROAD_SELECTION_MS, essential: false });
+      }
+    }
     if (callout?.index === index && callout.automatic === automatic) return;
     dismissRoad();
     const root = document.createElement('div'), label = document.createElement('div'), leader = document.createElement('i');

@@ -195,7 +195,7 @@
     const stale = !!(m && m.stale);
     // where it was read and how old it is, both on the row: a number is only as good as its source and age
     let text = f.tone === 'good' ? `Live · ${m && m.via === 'local' ? WHERE_LOCAL : WHERE_CLOUD}${ago ? ' · ' + ago : ''}` : f.label;
-    if (stale) text = `${WHERE_STALE} · ${ago || 'no reading'}`;   // keeps the numbers: the page still shows the last reading
+    if (stale && f.tone !== 'bad') text = `${WHERE_STALE} · ${ago}`;   // saved readings still expire at the shared Offline limit
     const title0 = m && m.timestamp ? 'Last reading ' + new Date(m.timestamp).toLocaleString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit', month: 'short', day: 'numeric' }) : 'No reading';
     const title = stale && m.fix === 'home_server' ? `${title0}. ${HOME_SERVER_FIX}` : title0;
     return { tone: stale && f.tone === 'good' ? 'warn' : f.tone, text, title, off: false };

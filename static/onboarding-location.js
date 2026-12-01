@@ -192,10 +192,8 @@
   function roadSummary() {
     const roads = state.roads || [];
     if (roads.length) {
-      if (document.body.dataset.mapReady === 'none') return { title: 'Mapped roads near your location', copy: 'Your saved roads are listed below.' };
-      const scene = NBMAP.illustration?.();
-      const copy = scene ? illustrationCopy(scene) : 'No exhaust example is available for these roads.';
-      return { title: 'Mapped roads near your location', copy };
+      const scene = document.body.dataset.mapReady === 'none' ? null : NBMAP.illustration?.();
+      return { title: 'Mapped roads near your location', copy: scene ? illustrationCopy(scene) : '', hidden: !scene, replay: !!scene };
     }
     if (state.roads_status === 'not_built') return { title: 'Road data is not available for this area yet', copy: 'Your location is saved. Weather and other available sources can still be used.' };
     if (state.road_lookup === 'failed' || ['failed', 'unavailable'].includes(state.roads_status)) return { title: 'Road data could not be loaded', copy: 'Your location is saved. Home Air can retry the road download at its next start.' };
@@ -203,6 +201,8 @@
   }
   function renderResult() {
     const result = roadSummary(); $('location-result-title').textContent = result.title; $('location-result-copy').textContent = result.copy;
+    $('location-result').hidden = !located() || !!reveal || !!result.hidden;
+    $('location-replay').hidden = !result.replay;
   }
   function mapCaption() {
     if (document.body.dataset.mapReady === 'none') return located() ? 'The map is unavailable. Your saved location and road list are still available.' : 'The map is unavailable. You can still choose a place.';
@@ -240,7 +240,7 @@
     reveal = null; document.body.dataset.revealing = 'false'; NBMAP.stop(); NBMAP.detail?.(2); resetMapControls();
     $('nb-map').setAttribute('aria-busy', 'false'); delete document.body.dataset.revealPhase;
     if (located()) NBMAP.camera(center(), flatZoom(), 0);
-    $('location-reveal').hidden = true; $('location-result').hidden = !located();
+    $('location-reveal').hidden = true;
     renderResult();
     $('location-map-note').textContent = mapCaption();
     renderRoads(); updateNext(); NBMAP.resize();
@@ -344,7 +344,7 @@
       });
       document.addEventListener('homeair-map-illustration', () => {
         revealText(); updateMapControls();
-        if (!reveal && located()) { $('location-result-copy').textContent = roadSummary().copy; renderRoads(); }
+        if (!reveal && located()) { renderResult(); renderRoads(); }
       });
       matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', event => {
         if (event.matches && reveal) finishReveal();

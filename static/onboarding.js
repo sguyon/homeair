@@ -10,6 +10,7 @@
   const S = window.HomeAirSetup = { state, returnTo, step, pendingSave: null, conflict: false };
   let writes = Promise.resolve(); // visit metadata and forms share one-use values; send them in order
   S.waitForWrites = () => writes;
+  S.isNavigating = () => navigation;
   const setReturn = target => { returnTo = S.returnTo = target; $('setup-skip').textContent = target ? 'Cancel' : 'Skip'; };
   const setupUrl = next => {
     const query = new URLSearchParams({ step: next });
@@ -82,7 +83,16 @@
       try { await S.post('progress', { step: next, action: 'visit' }); } catch (_) { /* Settings are authoritative; navigation still works. */ }
     }
   };
+  async function waitForSave(announce = false) {
+    if (!S.pendingSave) return;
+    if (announce) S.notice('Finishing the saved change…');
+    try { await S.pendingSave; } catch (_) { /* The explicit save shows its own error. */ }
+  }
   S.finish = async () => {
+    if (navigation) return;
+    navigation = true;
+    $('setup-monitors-finish').disabled = true;
+    await waitForSave();
     if (state.capabilities.edit) {
       try { await S.post('progress', { step: 'monitors', action: 'finish' }); } catch (_) { /* Optional progress cannot prevent opening the home. */ }
     }
@@ -98,7 +108,7 @@
     if (navigation) return;
     navigation = true;
     try {
-      if (S.pendingSave) { S.notice('Finishing the saved change…'); try { await S.pendingSave; } catch (_) {} }
+      await waitForSave(true);
       S.location?.leave();
       if (returnTo) { await returnFromEdit(); return; }
       if (state.capabilities.edit) {
@@ -111,7 +121,7 @@
     $('setup-skip').addEventListener('click', skip);
     setReturn(returnTo);
     document.querySelectorAll('[data-open-step]').forEach(button => button.addEventListener('click', async () => {
-      if (S.pendingSave) return;
+      if (navigation || S.pendingSave) return;
       const target = button.dataset.openStep;
       if (target === step) return;
       if (!returnTo && STEPS.indexOf(target) < STEPS.indexOf(step)) setReturn(step);
@@ -119,7 +129,13 @@
     }));
     S.location?.init(); S.monitors?.init(); S.renderProfiles?.();
     S.go(step, { focus: false, remember: false, push:false });
+    window.addEventListener('pageshow', event => {
+      if (!event.persisted) return;
+      navigation = false;
+      $('setup-monitors-finish').disabled = false;
+    });
     window.addEventListener('popstate', async () => {
+      if (navigation) return;
       const query = new URLSearchParams(location.search), requested = query.get('step'), target = query.get('return');
       navigation = true;
       if (S.pendingSave) try { await S.pendingSave; } catch (_) {}

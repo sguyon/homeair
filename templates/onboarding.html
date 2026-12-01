@@ -42,22 +42,48 @@ document.documentElement.dataset.theme = theme || (matchMedia('(prefers-color-sc
     <div id="location-result" class="setup-location-result" hidden><div><h2 id="location-result-title"></h2><p id="location-result-copy"></p></div><button type="button" class="setup-link" id="location-replay">Replay</button></div>
     <ul id="location-roads" class="setup-road-list" hidden></ul>
     <details id="location-other-roads" class="setup-other-roads" hidden><summary id="location-other-label"></summary><ul id="location-other-list" class="setup-road-list"></ul></details>
-    <div class="setup-privacy"><button type="button" id="location-privacy" class="setup-privacy-trigger" aria-haspopup="dialog" aria-controls="location-privacy-panel" aria-expanded="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg><span><span class="setup-privacy-label">How your location is used</span><span id="location-privacy-notice">Search text is sent as you type.</span></span></button></div>
-    <div id="location-privacy-panel" class="setup-privacy-popover" role="dialog" aria-labelledby="location-privacy-title" tabindex="-1" hidden><div class="setup-privacy-top"><strong id="location-privacy-title">How your location is used</strong><button type="button" class="setup-link" id="location-privacy-close" aria-label="Close location information">Close</button></div><p>Exact coordinates are saved locally and shown only on the local setup map. “Use my location” rounds coordinates to about 1 km before looking up your area; weather, pollen, map requests, time zone lookup and hosted Home Air use the same rounded coordinates.</p></div>
+    <div class="setup-privacy"><button type="button" id="location-privacy" class="setup-privacy-trigger" aria-haspopup="dialog" aria-controls="location-privacy-panel" aria-expanded="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg><span class="setup-privacy-label">How your location is used</span></button></div>
+    <div id="location-privacy-panel" class="setup-privacy-popover" role="dialog" aria-labelledby="location-privacy-title" tabindex="-1" hidden>
+      <div class="setup-privacy-top"><strong id="location-privacy-title">How your location is used</strong><button type="button" class="setup-link" id="location-privacy-close" aria-label="Close location information">Close</button></div>
+      <p><strong>Your exact location.</strong> <span id="location-privacy-notice">Your search text is sent to komoot’s Photon geocoder for place suggestions as you type. No other external service receives this text.</span> Exact coordinates stay on this computer to find nearby roads and estimate exhaust exposure.</p>
+      <p><strong>Your approximate location.</strong> All other location services, including weather, pollen, maps and time zone lookup, receive only coordinates rounded to about 1 km. Hosted Home Air uses the same approximate location. “Use my location” also rounds before looking up your area.</p>
+    </div>
     <footer class="setup-actions"><button type="button" class="setup-primary" id="location-next" hidden>Next</button></footer>
   </section>
   <section id="step-profiles" class="setup-step" aria-labelledby="profiles-title" hidden><div class="setup-heading"><h1 id="profiles-title" tabindex="-1">Which profiles match your home?</h1><p>Profiles adjust the limits and actions for the people who live here.</p></div><form id="profiles-form"><div id="profile-choices"></div><fieldset class="setup-equipment"><legend>Equipment</legend><p>Equipment choices guide drying actions and identify gas cooking as a possible particle source.</p><div id="equipment-choices"></div></fieldset><p id="profiles-error" role="alert" class="setup-error" hidden></p><footer class="setup-actions"><button type="submit" class="setup-primary"{% if not state.capabilities.edit %} disabled{% endif %}>Next</button></footer></form></section>
-  <section id="step-monitors" class="setup-step" aria-labelledby="monitors-title" hidden><div class="setup-heading"><h1 id="monitors-title" tabindex="-1">Your monitors</h1><p id="monitors-introduction"></p></div><div id="setup-monitors"></div>
+  <section id="step-monitors" class="setup-step" aria-labelledby="monitors-title" hidden><div class="setup-heading"><h1 id="monitors-title" tabindex="-1">Connect your monitors</h1><p id="monitors-introduction"></p></div><div id="setup-monitors"></div>
+    {% set local_monitor_count = state.monitors|selectattr('local_configured')|list|length %}
+    {% set cloud_only_monitor_count = state.monitors|rejectattr('local_configured')|rejectattr('id', 'none')|list|length %}
+    <details class="setup-manual-monitor" id="manual-ip"{% if not state.capabilities.manual_monitor or local_monitor_count + cloud_only_monitor_count >= 2 %} hidden{% endif %}>
+      <summary><svg class="i setup-manual-plus" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path class="setup-manual-plus-vertical" d="M12 5v14"/></svg><strong>Add a monitor manually</strong></summary>
+      <form id="manual-form" class="setup-manual-form" method="post" autocomplete="off" novalidate>
+        <label for="monitor-ip">IP address or hostname</label>
+        <div class="setup-token-input"><input id="monitor-ip" type="text" placeholder="e.g. room.local" aria-describedby="manual-help manual-error" autocapitalize="none" autocomplete="off" spellcheck="false" maxlength="300" required><button id="manual-connect" class="setup-primary" type="submit">Connect</button></div>
+        <p class="setup-error" id="manual-error" role="alert" hidden></p>
+        <div class="setup-manual-help-row">
+          <p id="manual-help">Try an IP like 192.168.1.42 or a name ending in .local.</p>
+          <button type="button" class="setup-manual-help-toggle" id="manual-help-toggle" aria-expanded="false" aria-controls="manual-address-help">Find the address</button>
+          <div class="setup-manual-address-help" id="manual-address-help" hidden>
+            <p>For AirGradient ONE and Open Air, replace <var>serial</var> with your monitor’s serial number in lowercase.</p>
+            <code>airgradient_<var>serial</var>.local</code>
+            <p>The serial number is on the back of assembled monitors.</p>
+            <p>If <code>.local</code> names don’t work on your network, use the IP address from your router’s device list.</p>
+            <a class="setup-guide-link" href="https://www.airgradient.com/documentation/kb/where-do-i-access-the-api-documentation-api-token-and-local-api/#how-the-local-api-works" target="_blank" rel="noopener noreferrer">AirGradient’s Local API guide<span class="vh"> (opens in a new tab)</span></a>
+          </div>
+        </div>
+      </form>
+    </details>
+    <p class="vh" id="setup-monitor-status" role="status"></p>
     <section id="setup-cloud" class="setup-token" aria-labelledby="setup-cloud-title">
-      <div class="setup-token-heading"><h2 id="setup-cloud-title">Add AirGradient history</h2><span id="setup-token-time">~1 min</span></div>
-      <p id="setup-cloud-description">Up to 7 days of history, plus monitor access from a hosted server.</p>
+      <div class="setup-token-heading"><h2 id="setup-cloud-title">Connect to AirGradient cloud</h2><span id="setup-token-time">~1 min</span></div>
+      <p id="setup-cloud-description">Use an API token to read your monitors and load up to 7 days of history.</p>
       <div id="setup-token-entry"{% if not state.capabilities.token %} hidden{% endif %}>
         <ol class="setup-token-steps">
           <li>{% set onboarding = true %}{% include 'token_instructions.html' %}</li>
           <li><form id="setup-token-form" action="/api/token" method="post" autocomplete="off">
             <input type="hidden" name="setup_nonce" value="{{ state.nonce or '' }}">
             <label for="setup-api-token">Paste the token</label>
-            <div class="setup-token-input"><input id="setup-api-token" name="token" type="password" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" autocapitalize="none" spellcheck="false" required maxlength="{{ token_max_length }}"><button class="setup-primary" type="submit">Add token</button></div>
+            <div class="setup-token-input"><input id="setup-api-token" name="token" type="password" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" autocapitalize="none" spellcheck="false" required maxlength="{{ token_max_length }}"><button id="setup-token-add" class="setup-primary" type="submit">Add token</button></div>
             <p id="setup-token-error" class="setup-error" role="alert" hidden></p>
           </form></li>
         </ol>
@@ -66,8 +92,10 @@ document.documentElement.dataset.theme = theme || (matchMedia('(prefers-color-sc
       <details id="setup-token-recovery" class="setup-token-recovery" hidden><summary>Choose a monitor with your agent</summary><div id="setup-token-candidates"></div></details>
       <button class="setup-link" id="setup-history-retry" type="button" hidden>Retry history loading</button>
     </section>
-    <p class="setup-token-later" id="setup-token-later">You can add a token later in Your home → Monitors.</p>
-    <footer class="setup-actions"><button class="setup-primary" id="setup-monitors-finish" type="button" hidden>Open Home Air</button></footer></section>
+    <footer class="setup-actions setup-monitor-footer">
+      <p class="setup-token-later" id="setup-token-later">No monitor connected yet. You can add one later in Your home → Monitors.</p>
+      <button class="setup-secondary" id="setup-monitors-finish" type="button">Finish setup</button>
+    </footer></section>
   <noscript><p>Setup needs JavaScript. Your existing settings are kept. <a href="/">Open Home Air</a> or run <code>./homeair setup</code> with your agent.</p></noscript>
 </main>
 <template id="setup-icon-indoor">{% include 'icon_one.svg' %}</template><template id="setup-icon-outdoor">{% include 'icon_openair.svg' %}</template>

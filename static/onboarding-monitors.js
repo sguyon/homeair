@@ -3,7 +3,7 @@
   'use strict';
   const S = HomeAirSetup, state = S.state;
   const STATUS_INTERVAL_MS = 3000; // local status/coverage, without upstream reads
-  let active = false, generation = 0, timer, submitting = false;
+  let active = false, generation = 0, timer;
   const node = (tag, text, cls) => { const el = document.createElement(tag); if (text != null) el.textContent = text; if (cls) el.className = cls; return el; };
   const modelName = row => row.model.startsWith('I-') ? 'AirGradient ONE' : row.model.startsWith('O-') ? 'AirGradient Open Air' : row.model || 'AirGradient';
   function device(row) {
@@ -48,15 +48,24 @@
     if (h.fill?.state === 'failed') parts.push('Earlier readings did not finish loading. Saved readings are kept.');
     return parts.join(' ');
   }
+  const manualAvailable = () => state.capabilities.manual_monitor &&
+    (state.monitors || []).filter(row => row.local_configured || row.id != null).length < 2;
   function introduction(rows, detected, token) {
     if (detected) return rows.some(row => row.recording) ? 'Local API readings are saved on this computer every minute.' : 'Readings come directly from the monitors on your Wi-Fi.';
-    if (!rows.length) return token.configured ? 'No monitors are selected yet. Your AirGradient token is saved.' : 'No monitors are selected yet. Add your AirGradient token to find monitors in your account.';
+    if (!rows.length) {
+      if (token.configured) return 'No monitors are selected yet. Your AirGradient token is saved.';
+      if (manualAvailable() && state.capabilities.token) return 'No monitors found. Add one using its local IP address or hostname, or connect to AirGradient cloud with an API token.';
+      if (manualAvailable()) return 'No monitors found. Add one using its local IP address or hostname.';
+      if (state.capabilities.token) return 'No monitors found. Connect to AirGradient cloud with an API token.';
+      return 'No monitors are selected yet.';
+    }
     if (token.configured && rows.every(row => row.via === 'cloud')) return 'These monitors match your AirGradient account.';
     return 'Home Air uses the selected monitors below. Their latest available readings are shown.';
   }
   function render() {
     const rows = state.monitors || [], detected = rows.filter(row => row.detected).length;
     const token = state.token || {}, configured = token.configured;
+    $('step-monitors').dataset.hasRows = String(rows.length > 0);
     $('monitors-title').textContent = rows.length && detected === rows.length ? `Found ${rows.length} monitor${rows.length === 1 ? '' : 's'} on your Wi‑Fi` : rows.length ? 'Your monitors' : 'Connect your monitors';
     $('monitors-introduction').textContent = introduction(rows, detected, token);
     const list = node('ul', null, 'setup-monitor-list'); rows.forEach(row => list.append(device(row)));
@@ -64,14 +73,18 @@
     if (rows.length) listHost.append(list);
     const extra = Object.values(state.also_found || {}).reduce((a,b) => a+b, 0);
     if (extra) listHost.append(node('p', `${extra} other monitor${extra === 1 ? '' : 's'} found on Wi-Fi. Use ./homeair monitors to list them.`, 'setup-monitor-extra'));
-    $('setup-cloud-description').textContent = rows.some(row => row.local_configured || row.detected) ? 'Optional: up to 7 days of history, plus monitor access from a hosted server.' : 'Up to 7 days of history, plus monitor access from a hosted server.';
+    $('manual-ip').hidden = !manualAvailable();
+    if ($('manual-ip').hidden) showAddressHelp(false);
+    $('setup-cloud-description').textContent = rows.some(row => row.local_configured || row.detected) ? 'Optional: up to 7 days of history, plus monitor access from a hosted server.' : 'Use an API token to read your monitors and load up to 7 days of history.';
     // Keep the input/help nodes mounted: a background update never destroys a draft or focus.
     const editing = $('setup-api-token').value || $('setup-token-entry').contains(document.activeElement);
     $('setup-token-entry').hidden = configured ? !editing : !state.capabilities.token;
-    $('setup-cloud-title').textContent = configured ? 'AirGradient access' : rows.length ? 'Add AirGradient history' : 'Connect AirGradient';
     $('setup-cloud-description').hidden = configured;
-    $('setup-token-time').hidden = configured;
-    $('setup-token-later').hidden = configured;
+    $('setup-token-time').hidden = configured || !state.capabilities.token;
+    $('setup-token-later').textContent = rows.length
+      ? 'You can add a token later in Your home → Monitors.'
+      : 'No monitor connected yet. You can add one later in Your home → Monitors.';
+    $('setup-token-later').hidden = !!(rows.length && configured);
     const status = $('setup-token-status'); status.replaceChildren();
     if (configured) {
       status.append(node('p', token.notice || (token.pending_load ? 'A token is saved. Restart Home Air to use it.' : 'Token saved. Home Air can read your monitors through the AirGradient API.')));
@@ -86,44 +99,120 @@
     }
     const fills = rows.map(row => row.history?.fill?.state);
     $('setup-history-retry').hidden = !configured || !state.capabilities.edit || fills.includes('running') || !fills.includes('failed');
-    $('setup-monitors-finish').hidden = !configured;
   }
   async function refresh(version) {
     try {
       const response = await fetch('/api/onboarding', { cache: 'no-store' }), result = await response.json();
-      if (!active || version !== generation || submitting || S.pendingSave || !response.ok) return;
+      if (!active || version !== generation || S.pendingSave || S.isNavigating() || !response.ok) return;
       if (result.revision !== state.revision) { S.conflict = true; S.notice('Settings changed in another tab or command. Reload to review them.'); return; }
       S.applyResult(result); render();
     } catch (_) { /* A status failure cannot erase the saved token or an input draft. */ }
     finally { if (active && version === generation) timer = setTimeout(() => refresh(version), STATUS_INTERVAL_MS); }
   }
-  async function save(event) {
-    event.preventDefault(); if (submitting || S.conflict) return;
-    const input = $('setup-api-token'), button = event.target.querySelector('button'), error = $('setup-token-error');
-    submitting = true; generation++; clearTimeout(timer); error.hidden = true; button.disabled = true;
-    S.pendingSave = (async () => {
+  const canSave = () => !S.pendingSave && !S.conflict && !S.isNavigating();
+  async function saveMonitorSetting(save) {
+    generation++; clearTimeout(timer);
+    const buttons = [$('manual-connect'), $('setup-token-add')];
+    buttons.forEach(button => { button.disabled = true; });
+    // The other form and Finish see the same in-flight write, including its UI cleanup.
+    S.pendingSave = Promise.resolve().then(save).finally(() => {
+      buttons.forEach(button => { button.disabled = false; });
+      S.pendingSave = null;
+      if (active && !S.isNavigating()) refresh(++generation);
+    });
+    await S.pendingSave;
+  }
+  async function saveToken(event) {
+    event.preventDefault();
+    if (!canSave() || !state.capabilities.token) return;
+    const input = $('setup-api-token'), error = $('setup-token-error'), token = input.value;
+    error.hidden = true;
+    input.readOnly = true;
+    await saveMonitorSetting(async () => {
       try {
         await S.waitForWrites(); // a preceding visit may still be replacing the form value
         let response, result;
-        try { response = await fetch('/api/token', { method: 'POST', headers: { 'Content-Type':'application/json', 'Accept':'application/json' }, body: JSON.stringify({ token:input.value, setup_nonce:state.nonce }) }); result = await response.json(); }
+        try { response = await fetch('/api/token', { method: 'POST', headers: { 'Content-Type':'application/json', 'Accept':'application/json' }, body: JSON.stringify({ token, setup_nonce:state.nonce }) }); result = await response.json(); }
         catch (_) { throw new Error('The app did not answer. Your token may have been saved; try again to check.'); }
         if (result.nonce) state.nonce = result.nonce;
         if (!response.ok) throw new Error(result.error || 'The token could not be added. Try again.');
         input.value = ''; S.applyResult(result);
-        const dialog = document.querySelector('.token-help-big'); if (dialog.open) dialog.close();
-        $('setup-monitors-finish').hidden = false; $('setup-monitors-finish').focus({ preventScroll:true });
+        const dialog = document.querySelector('.token-help-big'); if (dialog?.open) dialog.close();
+        if (active && !S.isNavigating()) $('setup-monitors-finish').focus({ preventScroll:true });
         render();
       } catch (e) { error.textContent = e.message; error.hidden = false; }
-      finally { submitting = false; button.disabled = false; S.pendingSave = null; if (active) refresh(++generation); }
-    })();
-    await S.pendingSave;
+      finally { input.readOnly = false; }
+    });
+  }
+  function showAddressHelp(show) {
+    $('manual-help-toggle').setAttribute('aria-expanded', String(show));
+    $('manual-address-help').hidden = !show;
+  }
+  function addressError(message = '') {
+    const error = $('manual-error'), input = $('monitor-ip');
+    error.textContent = message;
+    error.hidden = !message;
+    if (message) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+  }
+  async function saveManual(event) {
+    event.preventDefault();
+    if (!canSave() || !manualAvailable()) return;
+    const input = $('monitor-ip'), button = $('manual-connect'), status = $('setup-monitor-status');
+    const address = input.value.trim();
+    if (!address) {
+      addressError('Enter the monitor’s IP address or hostname.');
+      input.focus();
+      return;
+    }
+    addressError();
+    status.textContent = 'Connecting to the monitor…';
+    button.textContent = 'Connecting…';
+    input.readOnly = true;
+    await saveMonitorSetting(async () => {
+      try {
+        await S.post('monitor', { address });
+        input.value = '';
+        $('manual-ip').open = false;
+        showAddressHelp(false);
+        render();
+        status.textContent = 'Monitor added.';
+        if (active && !S.isNavigating()) $('monitors-title').focus({ preventScroll:true });
+      } catch (e) {
+        status.textContent = '';
+        addressError(e.message);
+        if (active && !S.isNavigating() && document.activeElement === document.body) input.focus({ preventScroll:true });
+      } finally {
+        input.readOnly = false;
+        button.textContent = 'Connect';
+      }
+    });
+  }
+  function bindManualAddress() {
+    const details = $('manual-ip'), trigger = $('manual-help-toggle'), help = $('manual-address-help');
+    $('manual-form').addEventListener('submit', saveManual);
+    $('monitor-ip').addEventListener('input', () => addressError());
+    details.addEventListener('toggle', () => { if (!details.open) showAddressHelp(false); });
+    trigger.addEventListener('click', () => showAddressHelp(help.hidden));
+    for (const type of ['click', 'focusin']) {
+      document.addEventListener(type, event => {
+        if (!help.hidden && !trigger.contains(event.target) && !help.contains(event.target)) showAddressHelp(false);
+      });
+    }
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || help.hidden) return;
+      event.preventDefault();
+      showAddressHelp(false);
+      trigger.focus({ preventScroll:true });
+    });
   }
   S.monitors = {
     init() {
-      TokenHelp.bind($('step-monitors')); $('setup-token-form').addEventListener('submit', save);
+      bindManualAddress();
+      TokenHelp.bind($('step-monitors')); $('setup-token-form').addEventListener('submit', saveToken);
       $('setup-monitors-finish').addEventListener('click', S.finish);
       $('setup-history-retry').addEventListener('click', async () => {
-        if (S.pendingSave || S.conflict) return;
+        if (!canSave()) return;
         try { await S.post('history', {}); render(); } catch (e) { S.notice(e.message); }
       });
     },
@@ -133,6 +222,6 @@
       // One normal current read on entry; subsequent local status polls never fetch upstreams.
       fetch('/api/current', { cache:'no-store' }).catch(() => {}).finally(() => { if (active && version === generation) refresh(version); });
     },
-    leave() { active = false; generation++; clearTimeout(timer); }
+    leave() { active = false; generation++; clearTimeout(timer); showAddressHelp(false); }
   };
 })();

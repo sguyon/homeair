@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 import roads
 import publicmap
+import phrases
 
 from config import APPLIANCES, PROFILES, ConfigError, public_view, set_keys
 
@@ -80,6 +81,49 @@ def home_patch(text, selection):
     return set_keys(
         text, "home", {"appliances": [key for key in APPLIANCES if key in equipment], 'stove': stove}
     )
+
+
+class MonitorSelectionError(ValueError):
+    """A valid device that cannot replace the home's existing monitor selection."""
+
+
+def monitor_patch(text, found, *, outdoor_source=None, matched_cloud_id=None):
+    """Add a validated local monitor, preserving the other kind and all unrelated settings.
+
+    Stable serial/account selections are never silently replaced. A legacy name-only
+    setting has no selected identity yet, so its room name is retained when identified.
+    """
+    import config
+    import localnet
+
+    kind = localnet.kind_of(found.model)
+    if kind not in config.MONITOR_KINDS or not config.SERIAL_RE.fullmatch(found.serial):
+        raise ConfigError('Choose a supported AirGradient monitor.')
+    cfg = config.load_config({'CONFIG_TOML': text})
+    other = 'outdoor' if kind == 'indoor' else 'indoor'
+    if getattr(cfg.place, other + '_serial') == found.serial:
+        raise MonitorSelectionError('This monitor is already selected as the other monitor type. Your settings are kept.')
+    serial = getattr(cfg.place, kind + '_serial')
+    mid = getattr(cfg.place, kind + '_id')
+    verified_cloud = mid is not None and mid == matched_cloud_id
+    if serial != found.serial and (serial is not None or (mid is not None and not verified_cloud)):
+        raise MonitorSelectionError(f'An {kind} monitor is already selected. Your settings are kept.')
+    host = getattr(cfg.place, kind + '_host')
+    if host:
+        address, port = config.split_host(host)
+        if (address, port or localnet.MANUAL_PORT) != (found.address, found.port):
+            raise MonitorSelectionError('This monitor uses a fixed home-server address. Update that address before reconnecting.')
+    if serial != found.serial:
+        text = config.set_monitor_keys(text, {kind: {
+            kind: getattr(cfg.place, kind) or phrases.PLACE_DEFAULTS[kind],
+            kind + '_serial': found.serial,
+            kind + '_id': mid if verified_cloud else None,
+            kind + '_host': None,
+        }})
+    if (kind == 'indoor' and cfg.place.lat is not None and cfg.place.outdoor is None
+            and cfg.outdoor_from is None):
+        text = set_keys(text, 'sources', {'outdoor_from': outdoor_source if outdoor_source is not None else 'area'})
+    return text
 
 
 def public_state(cfg, progress, monitor_rows, capabilities):
@@ -153,7 +197,8 @@ def monitor_rows(cfg, rows):
                   {'key':'pm','value':pm,'unit':'µg/m³'} if pm is not None else
                   {'key':'temp','value':temp,'unit':'°C'} if temp is not None else None)
         model = publicmap.plain_text(str(row.get('model') or ''))[:80]
-        out.append({'kind':kind, 'name':name, 'model':model, 'id':mid,
+        display_name = f'{kind.capitalize()} monitor' if name == phrases.PLACE_DEFAULTS[kind] else name
+        out.append({'kind':kind, 'name':display_name, 'model':model, 'id':mid,
                     'detected':row.get('via') == 'local' and not row.get('stale') and not row.get('offline'),
                     'local_configured':bool(getattr(cfg.place, kind + '_serial')),
                     'via':row.get('via'), 'timestamp':row.get('timestamp'),

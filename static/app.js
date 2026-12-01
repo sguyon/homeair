@@ -500,7 +500,7 @@ function contextStatus(ctx) {
     if (o) setStatus(id, 'neutral', o.word, o.line);
   }
   if (!offOf('pollen')) setStatus('pollen', pollen.length ? 'good' : 'bad', pollen.length ? 'Today' : 'No data', pollen.length ? "Today's pollen from Google" : 'Google Pollen did not answer');
-  if (!offOf('smoke')) setStatus('smoke', sm.checked ? 'good' : 'bad', sm.checked ? `${sm.date ? new Date(sm.date + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Today'} map` : 'Not checked', sm.checked ? `NOAA smoke map${sm.date ? ' for ' + sm.date : ''}` : 'The NOAA smoke map did not load');
+  if (!offOf('smoke')) setStatus('smoke', sm.checked ? 'good' : 'bad', sm.checked ? 'Live' : 'Not checked', sm.checked ? `NOAA smoke map${sm.date ? ' for ' + sm.date : ''}` : 'The NOAA smoke map did not load');
   const nearbyOff = st.nearby === 'off' || st.nearby === 'needs_place' ? st.nearby : offState('nearby');
   if (nearbyOff) setStatus('nearby', 'neutral', 'Off', sourceOff('nearby', nearbyOff).line);
   const followed = followedRoads().length;

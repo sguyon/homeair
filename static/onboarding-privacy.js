@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   const EDGE_PX = 12, GAP_PX = 8; // viewport clearance and space from the invoking control.
+  const PHONE_MAX_PX = 540; // match the setup page's single-column phone breakpoint.
   const trigger = document.getElementById('location-privacy');
   const panel = document.getElementById('location-privacy-panel');
   if (!trigger || !panel) return;
@@ -31,7 +32,8 @@
     const bounds = panel.getBoundingClientRect();
     panel.style.left = Math.max(left, Math.min(anchor.left, right - bounds.width)) + 'px';
     const below = anchor.bottom + GAP_PX;
-    const y = below + bounds.height <= bottom ? below : anchor.top - GAP_PX - bounds.height;
+    const above = anchor.top - GAP_PX - bounds.height;
+    const y = innerWidth <= PHONE_MAX_PX && above >= top ? above : below + bounds.height <= bottom ? below : above;
     panel.style.top = Math.max(top, Math.min(y, bottom - bounds.height)) + 'px';
   }
   trigger.addEventListener('click', () => {

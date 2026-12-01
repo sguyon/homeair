@@ -1,4 +1,4 @@
-"""Reading the home's AirGradient monitors on its Wi-Fi: finding them (mDNS), the local read, the mapper to the cloud
+"""Reading the home's AirGradient monitors on its Wi-Fi: finding them (mDNS or an address), the local read, the mapper to the cloud
 row's shape, and the poller that reads each monitor every minute and finds it again when it moves.
 
 Nothing here writes config.toml or the store: addresses stay in memory (the poller can also keep the last good one in
@@ -130,6 +130,12 @@ def _no_route(error):
 TOTAL_READ_SECONDS = CONNECT_TIMEOUT_S + READ_TIMEOUT_S   # s: a whole read, checked as each piece arrives, so a trickle ends at the first piece past it (at most READ_TIMEOUT_S late)
 
 
+class _LocalSession(requests.Session):
+    def get_redirect_target(self, response):
+        # Requests can read the body to prepare its next request even with allow_redirects=False.
+        return None
+
+
 def _get_json(address, port, path, get=None):
     """GET http://address:port/path and return its JSON object; LocalReadError on anything else. `get` is a
     requests-style function; the default is a session that ignores HTTP_PROXY, the system proxy and .netrc, since
@@ -137,7 +143,7 @@ def _get_json(address, port, path, get=None):
     began = time.monotonic()
     session = None
     if get is None:
-        session = requests.Session()
+        session = _LocalSession()
         session.trust_env = False
         get = session.get
     try:
@@ -199,6 +205,9 @@ OS_LOOKUP_SECONDS = 1.0     # s: the OS resolver's limit for one monitor's name;
 MIN_FIRMWARE = (3, 1, 4)    # from here the monitor sends pm02Compensated
 FOUND_FILE_ENV = "AIRGRADIENT_LOCAL_FOUND"   # a JSON list of {serial, model, firmware, address, port}: simulated setups
 MODEL_KINDS = {"I-": "indoor", "O-": "outdoor"}
+MANUAL_PORT = 80        # the firmware's local HTTP port for a monitor entered by address
+HOSTNAME_MAX = 253      # characters in a DNS name, excluding its optional final dot
+HOST_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?")  # max 63 characters, including the firmware's underscore
 
 
 @dataclasses.dataclass(frozen=True)
@@ -208,7 +217,7 @@ class Found:
     firmware: str
     address: str    # IPv4
     port: int
-    via: str = "mdns"   # how it was found: "mdns" (the browse) or "name" (the OS lookup of its .local name)
+    via: str = "mdns"   # how it was found: "mdns" (the browse), "name" (its .local name), or "manual" (an entered address)
 
 
 def kind_of(model):
@@ -218,7 +227,10 @@ def kind_of(model):
 
 def _version(text):
     match = re.match(r"(\d+)\.(\d+)\.(\d+)", str(text))
-    return tuple(int(part) for part in match.groups()) if match else None
+    try:
+        return tuple(int(part) for part in match.groups()) if match else None
+    except ValueError:
+        return None
 
 
 def not_readable(found):
@@ -307,18 +319,71 @@ def os_lookup(serial, resolver=_os_resolver, seconds=OS_LOOKUP_SECONDS):
     thread and is abandoned after `seconds`, so a resolver that hangs can't hold the caller."""
     if not config.SERIAL_RE.fullmatch(serial):
         return None
+    return _lookup_address(f"airgradient_{serial}.local", resolver, seconds)
+
+
+def _lookup_address(name, resolver, seconds):
     answers = []
 
     def look():
         try:
-            answers.extend(resolver(f"airgradient_{serial}.local"))
+            answers.extend(resolver(name))
         except Exception as error:   # not found, no network: nothing
             log.info("looking up a monitor's name failed (%s)", type(error).__name__)
 
     thread = threading.Thread(target=look, daemon=True)
     thread.start()
     thread.join(seconds)
-    return next((a for a in list(answers) if _own_ipv4(a)), None)
+    return next((a for a in list(answers) if isinstance(a, str) and _own_ipv4(a)), None)
+
+
+def _manual_address(text, resolver, seconds):
+    invalid = "Enter the monitor's IP address or hostname."
+    if not isinstance(text, str) or not text.isascii() or not text.isprintable():
+        raise LocalReadError(invalid)
+    name = text.strip().lower()
+    try:
+        ip = ipaddress.IPv4Address(name)
+    except ValueError:
+        host = name.removesuffix(".")
+        if (len(host) > HOSTNAME_MAX or host.replace(".", "").isdigit()
+                or not all(HOST_LABEL_RE.fullmatch(label) for label in host.split("."))):
+            raise LocalReadError(invalid) from None
+        address = _lookup_address(name, resolver, seconds)
+        if address is None:
+            raise LocalReadError("Could not find that address on your network.") from None
+        return address
+    if not config.is_own_network(ip):
+        raise LocalReadError("Enter an address on your network.")
+    return str(ip)
+
+
+def probe_address(text, *, resolver=None, reader=None, seconds=OS_LOOKUP_SECONDS):
+    """Return (Found, payload) for a supported local monitor with a usable first reading, else LocalReadError.
+
+    Resolve a hostname once, then read the checked numeric IPv4 address so the connection cannot resolve it again.
+    Errors do not include the entered address or anything the monitor sent.
+    """
+    address = _manual_address(text, resolver or _os_resolver, seconds)
+    try:
+        budgets.spend("ag_local")
+        payload = (reader or read_current)(None, address, MANUAL_PORT)
+    except budgets.BudgetExceeded:
+        raise LocalReadError("Home Air can't check another monitor right now.") from None
+    except (LocalReadError, OSError, RecursionError):
+        raise LocalReadError("Could not read a monitor at that address.") from None
+    serial = payload.get("serialno") if isinstance(payload, dict) else None
+    if not isinstance(serial, str) or not config.SERIAL_RE.fullmatch(serial.lower()):
+        raise LocalReadError("That address did not return an AirGradient reading.")
+    model, firmware = payload.get("model"), payload.get("firmware")
+    if not isinstance(model, str) or kind_of(model) is None:
+        raise LocalReadError("Home Air does not read this monitor model.")
+    version = _version(firmware) if isinstance(firmware, str) else None
+    if version is None or version < MIN_FIRMWARE:
+        raise LocalReadError("Update the monitor's firmware in the AirGradient app, then try again.")
+    if _number(payload.get("pm02Compensated"), "pm02Compensated") is None:
+        raise LocalReadError("The monitor did not send a complete reading.")
+    return Found(serial.lower(), model, firmware, address, MANUAL_PORT, "manual"), payload
 
 
 def reach(serial, resolver=_os_resolver, reader=read_current):
@@ -458,6 +523,34 @@ class Poller:
                 slots[mon.kind] = slot
             self._slots = slots
 
+    def connect(self, found, payload):
+        """Seed a probe_address result without another read. False if it no longer matches the selected monitor."""
+        kind = kind_of(found.model)
+        with self._lock:
+            previous = self._slots.get(kind)
+            if previous is None or previous.mon.serial != found.serial:
+                return False
+            if not isinstance(payload, dict) or not _own_ipv4(found.address) or found.port != MANUAL_PORT:
+                return False
+            wall = self._utcnow()
+            row = map_reading(payload, previous.mon, wall)
+            if row is None:
+                return False
+            # A poll in flight still holds the old slot and cannot overwrite this reading or address.
+            slot = _Slot(previous.mon)
+            slot.address, slot.port = found.address, found.port
+            slot.row, slot.last_ok = row, wall
+            slot.next_at = self._clock() + LOCAL_READ_SECONDS
+            self._slots[kind] = slot
+            self._remember(slot)
+        self.on_row(row)
+        return True
+
+    def _remember(self, slot):
+        """Keep the last good address unless the monitor has a configured host. Call with _lock held."""
+        if self._memory and slot.mon.host is None:
+            self._memory.remember(slot.mon.serial, slot.address, slot.port)
+
     def latest(self, kind):
         with self._lock:
             slot = self._slots.get(kind)
@@ -510,7 +603,7 @@ class Poller:
         """One pass: read every monitor that is due."""
         for slot in list(self._slots.values()):
             with self._lock:
-                if slot.busy or self._clock() < slot.next_at:
+                if self._slots.get(slot.mon.kind) is not slot or slot.busy or self._clock() < slot.next_at:
                     continue
                 slot.busy = True
             try:
@@ -521,13 +614,18 @@ class Poller:
     def _look_for(self, slot):
         """Look for the monitor by serial (a browse, then the OS lookup of its name): True when found (its address is
         updated), else pause it. The address it had is kept: only a failed read ever replaces it."""
+        found = None
         if self.browse:
-            for found in self._browse([slot.mon.serial]):
-                if found.serial == slot.mon.serial:
-                    slot.address, slot.port, slot.fails = found.address, found.port, 0
-                    slot.next_at = self._clock()
-                    return True
-        slot.next_at = self._clock() + PAUSE_SECONDS
+            serial = slot.mon.serial
+            found = next((f for f in self._browse([serial]) if f.serial == serial), None)
+        with self._lock:
+            if self._slots.get(slot.mon.kind) is not slot:
+                return False
+            if found:
+                slot.address, slot.port, slot.fails = found.address, found.port, 0
+                slot.next_at = self._clock()
+                return True
+            slot.next_at = self._clock() + PAUSE_SECONDS
         log.info("%s monitor not found on the Wi-Fi: paused for %d s", slot.mon.kind, PAUSE_SECONDS)
         return False
 
@@ -535,9 +633,10 @@ class Poller:
         kind, now = slot.mon.kind, self._clock()
         if slot.address is None and not self._look_for(slot):
             return
-        if slot.address is None:
-            return
-        slot.next_at = now + LOCAL_READ_SECONDS
+        with self._lock:
+            if self._slots.get(kind) is not slot or slot.address is None:
+                return
+            slot.next_at = now + LOCAL_READ_SECONDS
         try:
             budgets.spend("ag_local")
             payload = self._read(slot.mon, slot.address, slot.port)
@@ -548,16 +647,21 @@ class Poller:
         except budgets.BudgetExceeded:
             return
         except Exception as error:
-            slot.fails += 1
-            log.warning("%s monitor read failed (%s), %d in a row", kind, type(error).__name__, slot.fails)
-            if slot.fails >= FAILS_BEFORE_BROWSE:
+            with self._lock:
+                if self._slots.get(kind) is not slot:
+                    return
+                slot.fails += 1
+                fails = slot.fails
+            log.warning("%s monitor read failed (%s), %d in a row", kind, type(error).__name__, fails)
+            if fails >= FAILS_BEFORE_BROWSE:
                 self._look_for(slot)
             return
-        gap = None if slot.last_ok is None else (wall - slot.last_ok).total_seconds()
         with self._lock:
+            if self._slots.get(kind) is not slot:
+                return
+            gap = None if slot.last_ok is None else (wall - slot.last_ok).total_seconds()
             slot.row, slot.last_ok, slot.fails = row, wall, 0
-        if self._memory and slot.mon.host is None:
-            self._memory.remember(slot.mon.serial, slot.address, slot.port)
+            self._remember(slot)
         self.on_row(row)
         if gap is not None and gap > RESUME_GAP_SECONDS:
             self.on_resume(slot.mon, gap)

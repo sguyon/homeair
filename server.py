@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from dataclasses import replace as replace_config
@@ -23,6 +24,7 @@ from flask import Flask, Response, g, jsonify, request, send_file, make_response
 
 import budgets
 import config as config_mod
+import localnet
 import onboarding
 import publicmap
 import place_lookup
@@ -171,7 +173,7 @@ STORE = None    # the home's own history (history_store); None where this copy d
 POLLER = None   # reads the monitors on the Wi-Fi every minute; None where there is nothing to read that way
 
 
-def start_local_reads():
+def start_local_reads(initial=None):
     """The history store and the poller for the config's monitors with a serial. Only a config that holds serials:
     the tests' reference config has none, so they never browse."""
     global STORE, POLLER
@@ -179,11 +181,14 @@ def start_local_reads():
     import history_store
     import localnet
     STORE = STORE or history_store.HistoryStore(history_store.store_path())
-    POLLER = localnet.Poller(config_monitors(CFG), browse=localnet.environment_blocker() is None,
+    poller = localnet.Poller(config_monitors(CFG), browse=localnet.environment_blocker() is None,
                              on_row=lambda row: STORE.add(row["serialno"], row),
                              on_resume=lambda mon, gap_s: sources.start_fill("resume"),
                              memory=address_memory.AddressMemory(address_memory.default_path()))   # last good address first after a restart
-    POLLER.start()
+    if initial is not None and not poller.connect(*initial):
+        raise localnet.LocalReadError('The selected monitor changed before its reading could be applied.')
+    poller.start()
+    POLLER = poller
 
 
 if sources.local_reads_on():
@@ -880,6 +885,7 @@ def onboarding_view():
             except (OSError, UnicodeError, ConfigError):
                 capabilities['edit'] = False
                 problem = "The saved settings cannot be read. Run ./homeair check --config to see the problem."
+        capabilities['manual_monitor'] = bool(capabilities['edit'] and localnet.environment_blocker() is None)
         monitors = onboarding.monitor_rows(cfg, sources.monitor_snapshot(cfg))
         for monitor in monitors:
             serial = getattr(cfg.place, monitor['kind'] + '_serial')
@@ -1020,6 +1026,120 @@ def onboarding_home():
         return onboarding_headers(jsonify(error='This form is unavailable or expired. Reload the local page.')), 403
     return save_onboarding_settings(data, lambda text: onboarding.home_patch(text, data),
                                     {'profiles_answered': True, 'last_step': 'monitors'})
+
+
+def patch_manual_monitor(text, found, *, outdoor_source=None):
+    """Bind only this monitor to a unique cached account serial; never fetch or replace the other kind."""
+    if not real_value(TOKEN):
+        return onboarding.monitor_patch(text, found, outdoor_source=outdoor_source)
+    rows = [row for row in sources.account_snapshot() if isinstance(row, dict) and sources._cloud_id(row)]
+    serial_of = lambda row: str(row.get('serialno') or '').strip().lower()
+    serials = {serial_of(row) for row in rows} - {''}
+    if serials and found.serial not in serials:
+        raise onboarding.MonitorSelectionError('This monitor is not in your saved AirGradient account. Add it to that account first, then try again.')
+    matches = [row for row in rows if serial_of(row) == found.serial]
+    if len(matches) > 1:
+        raise onboarding.MonitorSelectionError('More than one account monitor has this serial. Check the AirGradient Dashboard, then try again.')
+    cfg = load_config({'CONFIG_TOML': text})
+    kind = localnet.kind_of(found.model)
+    if matches:
+        other = 'outdoor' if kind == 'indoor' else 'indoor'
+        if getattr(cfg.place, other + '_id') == matches[0]['locationId']:
+            raise onboarding.MonitorSelectionError('This account monitor is already selected as the other monitor type. Your settings are kept.')
+    text = onboarding.monitor_patch(text, found, outdoor_source=outdoor_source,
+                                    matched_cloud_id=matches[0]['locationId'] if matches else None)
+    if matches:
+        cfg = load_config({'CONFIG_TOML': text})
+        updates = sources.match_account(cfg, rows).updates.get(kind, {})
+        text = set_monitor_keys(text, {kind: updates})
+    return text
+
+
+def refresh_manual_account_state():
+    """An explicit local identity can resolve a prior token-choice message without another account request."""
+    global ACCOUNT_MATCH
+    if not real_value(TOKEN):
+        return
+    candidates = sources.account_candidates(sources.account_snapshot())
+    unresolved = [row for row in candidates if row['kind'] in config_mod.MONITOR_KINDS
+                  and not (getattr(CFG.place, row['kind'] + '_serial') or getattr(CFG.place, row['kind'] + '_id'))
+                  and sum(other['kind'] == row['kind'] for other in candidates) > 1]
+    unlinked = any(getattr(CFG.place, kind + '_serial') and getattr(CFG.place, kind + '_id') is None
+                   for kind in ('indoor', 'outdoor'))
+    ACCOUNT_MATCH = {'matching': 'choice_needed' if unresolved else 'partial' if unlinked else 'ready'}
+    if unresolved:
+        ACCOUNT_MATCH.update(candidates=unresolved, notice='Choose an account monitor with your agent, or connect it manually by address.')
+    elif unlinked:
+        ACCOUNT_MATCH['notice'] = 'Local readings work. Cloud history is not yet matched for every selected monitor.'
+
+
+@app.route('/api/onboarding/monitor', methods=['POST'])
+def onboarding_monitor():
+    """Identify outside the save lock, then reuse the guarded revision-checked config edit."""
+    global MODE
+    data = onboarding_input()
+    if data is None:
+        return onboarding_headers(jsonify(error='This form is unavailable or expired. Reload the local page.')), 403
+    if localnet.environment_blocker() is not None:
+        return onboarding_reply('Manual connection is available only on the computer on your home network.', 403)
+    try:
+        original = ONBOARDING_PATH.read_bytes()
+        if hashlib.sha256(original).hexdigest() != data.get('revision'):
+            return onboarding_reply('Settings changed. Reload to review the saved choices before saving again.', 409)
+        text = original.decode('utf-8')
+        found, payload = localnet.probe_address(data.get('address'))
+        candidate = patch_manual_monitor(text, found)
+        source_choice = None
+        cfg = load_config({'CONFIG_TOML': text})
+        if (localnet.kind_of(found.model) == 'indoor' and cfg.outdoor_from is None
+                and cfg.place.lat is not None and cfg.place.outdoor is None):
+            # The same measured-source selection as token setup, at the rounded public point.
+            point = road_data._exact_place({'place': tomllib.loads(candidate)['place']})
+            if point:
+                try:
+                    source_choice = publicmap.select_outdoor_source(*point)
+                except Exception:
+                    source_choice = 'model'
+    except localnet.LocalReadError as error:
+        return onboarding_reply(str(error), 400)
+    except onboarding.MonitorSelectionError as error:
+        return onboarding_reply(str(error), 422)
+    except (OSError, UnicodeError, ConfigError, ValueError):
+        return onboarding_reply("Couldn't check the saved monitor settings. Reload and try again.", 400)
+
+    with token_state.lock:
+        if not onboarding_writable() or localnet.environment_blocker() is not None:
+            return onboarding_reply('Open the local setup page to connect a monitor.', 403)
+        try:
+            apply_onboarding_config(data.get('revision'),
+                lambda current: patch_manual_monitor(current, found, outdoor_source=source_choice))
+        except config_mod.RevisionConflict:
+            return onboarding_reply('Settings changed. Reload to review the saved choices before saving again.', 409)
+        except onboarding.MonitorSelectionError as error:
+            return onboarding_reply(str(error), 422)
+        except (OSError, UnicodeError, ConfigError, ValueError):
+            return onboarding_reply("Couldn't save this monitor. Your existing settings are kept.", 400)
+        except Exception:
+            return onboarding_reply("Couldn't apply this monitor. Your previous settings are restored.", 500)
+        MODE = server_mode(CFG, TOKEN)
+        refresh_manual_account_state()
+        notice = None
+        try:
+            if POLLER is None:
+                start_local_reads(initial=(found, payload))
+            else:
+                POLLER.use(config_monitors(CFG))
+                if not POLLER.connect(found, payload):
+                    raise localnet.LocalReadError('The selected monitor changed before its reading could be applied.')
+            sources.start_fill('manual')
+            start_alerts()
+        except Exception:
+            notice = 'Monitor settings saved. Restart Home Air to resume readings and history loading.'
+        try:
+            onboarding.write_progress(onboarding_progress_path(), {'last_step': 'monitors'})
+        except OSError:
+            notice = notice or 'Monitor saved. Setup progress could not be saved; your settings are kept.'
+        return onboarding_reply(notice=notice)
 
 
 # One upstream lookup at a time. The browser coalesces pending keystrokes; another
