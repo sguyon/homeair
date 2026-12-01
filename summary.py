@@ -873,7 +873,8 @@ def build_summary(r, cams, hourly, co2_pts, rh_pts, pm_past, smoke, pollen_today
     return {"label": "Tonight" if t0.hour >= TONIGHT_FROM else "Today", "clock": clock(now), "items": items, "also": also,
             "profiles": profiles, "all_clear": not items and not inside['incomplete'], "timeline": tl,
             "incomplete": inside['incomplete'], "limits": lines, 'valid_until': expires.isoformat(),
-            'settings': {'profiles': dict(cfg.profiles) if cfg else {}, 'limits': limits, 'stove': cfg.stove if cfg else None}}
+            'settings': {'profiles': dict(cfg.profiles) if cfg else {}, 'limits': limits,
+                         'appliances': list(appliances), 'stove': cfg.stove if cfg else None}}
 
 
 

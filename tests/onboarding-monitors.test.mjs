@@ -82,6 +82,21 @@ const outdoor = { ...indoor, kind:'outdoor', name:'Porch', model:'O-1PST', metri
 const writes = app => app.requests.filter(request => request.body);
 const names = app => app.$('setup-monitors').children[0]?.children.map(row => row.children[1].children[0].textContent);
 
+test('account recovery offers both supported commands when the kind is unknown', async () => {
+  const candidates = [{ name:'Portable', kind:null, id:42 }, { name:'Porch', kind:'outdoor', id:43 }];
+  const app = setup(({ path }, state) => path === '/api/token' && response({
+    ...state, token:{ configured:true, candidates },
+  }));
+  app.$('setup-api-token').value = 'synthetic';
+  await app.$('setup-token-form').trigger('submit');
+  assert.equal(app.$('setup-token-recovery').hidden, false);
+  const [, portable, porch] = app.$('setup-token-candidates').children;
+  assert.deepEqual(portable.children.map(el => el.textContent), ['./homeair setup --indoor-id 42', './homeair setup --outdoor-id 42']);
+  assert.match(portable.textContent, /where you use this monitor, indoors or outdoors/);
+  assert.doesNotMatch(portable.textContent, /null|undefined/i);
+  assert.deepEqual(porch.children.map(el => el.textContent), ['./homeair setup --outdoor-id 43']);
+});
+
 test('manual add sends a trimmed address with the current save guards and renders actual rows', async () => {
   const app = setup(({ path }, state) => path === '/api/onboarding/monitor' && response({
     ...state, revision:'r2', nonce:'n2', monitors: state.monitors.length ? [indoor, outdoor] : [indoor],

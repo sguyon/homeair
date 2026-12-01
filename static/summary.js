@@ -33,7 +33,9 @@
     : (action.when_end && Date.parse(action.when_end) <= +now) ? null : action.when;
   const sameFields = (a, b) => !!a && !!b && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(key => a[key] === b[key]);
   const summaryCurrent = (summary, app, now) => !!summary?.valid_until && Date.parse(summary.valid_until) > +now &&
+    Boolean(summary.empty_home) === (app.state === 'empty') &&
     sameFields(summary.settings?.profiles, app.profiles) && sameFields(summary.settings?.limits, app.limits) &&
+    Array.isArray(summary.settings?.appliances) && sameFields(summary.settings.appliances, app.appliances) &&
     (summary.settings?.stove || null) === (app.stove || null);
   function advanceRead(read, now) {
     if (!read?.summary) return read;

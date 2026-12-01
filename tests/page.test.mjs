@@ -1107,6 +1107,24 @@ test('loadRead explicitly distinguishes fresh, unchanged, cached, missing and fa
   }
 });
 
+test('an empty dashboard cannot restore a cached all-clear when analysis fails', async () => {
+  const src = readFileSync(new URL('static/app.js', root), 'utf8');
+  const body = src.slice(src.indexOf('async function loadRead('), src.indexOf('// ── Refresh'));
+  const card = {}, state = { read: null };
+  const env = {
+    state, readPayload: () => ({ empty_home: true }), readKey: () => 'empty',
+    setBusy() {}, setPhase() {}, busyCount: 0, syncSkyAir() {},
+    getJSON: async () => { throw Error('analysis unavailable'); },
+    store: { get: () => ({ read: { summary: { all_clear: true } } }) },
+    summaryExpired: () => false, renderRead() {}, $: () => card, shownSkySummary: null,
+    navigator: { onLine: false }, console: { error() {} },
+  };
+  const loadRead = new Function(...Object.keys(env), body + '\nreturn loadRead;')(...Object.values(env));
+  await loadRead(false);
+  assert.equal(state.read, null);
+  assert.match(card.innerHTML, /No monitor readings yet/);
+});
+
 // Everything about the home comes from the server's config (window.APP), never from the page's own files.
 test('no home is hardcoded in the page', async () => {
   const { readdir, readFile } = await import('node:fs/promises');

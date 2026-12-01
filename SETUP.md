@@ -74,7 +74,7 @@ If discovery missed a monitor, choose **Add a monitor manually** on the local Mo
 
 An optional AirGradient API token adds available earlier readings (up to 7 days) and access from a hosted server. The page links to AirGradient settings and shows a picture guide. The user pastes the token on that page, never in chat.
 
-An accepted token stays saved if account matching or history loading needs recovery. The page lists actual account IDs when a choice is needed. Use the command it shows, such as `./homeair setup --indoor-id <id>`; never invent an ID. The command changes only that monitor and restarts/checks Home Air. Existing saved readings are kept.
+An accepted token stays saved if account matching or history loading needs recovery. The page lists actual account IDs when a choice is needed. Use the command it shows, such as `./homeair setup --indoor-id <id>`; never invent an ID. The command saves that monitor and, for a newly indoor-only home, selects an outdoor source if none is set. It then restarts/checks Home Air. Existing household choices and saved readings are kept.
 
 ### When browser setup is unavailable
 

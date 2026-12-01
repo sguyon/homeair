@@ -1051,7 +1051,7 @@ function readPayload() {
 }
 
 function readKey(p) {
-  return JSON.stringify([p, APP.profiles, APP.limits, APP.stove, homeHour()]);
+  return JSON.stringify([p, APP.profiles, APP.limits, APP.appliances, APP.stove, homeHour()]);
 }
 
 function summaryExpired(read) {
@@ -1203,11 +1203,15 @@ async function loadRead(force) {
   } catch (err) {
     console.error('read', err);
     const why = navigator.onLine === false ? 'offline' : 'failed';
-    const saved = store.get();
+    const saved = payload.empty_home ? null : store.get();
     if (!state.read && saved && saved.read && !summaryExpired(saved.read)) {
       Object.assign(state, { read: saved.read, readAt: 0 }); renderRead(saved.read, true, why);
     }
-    else if (!state.read) { shownSkySummary = null; $('summary').innerHTML = '<p class="sx-none">The summary didn’t load. Refresh to try again.</p>'; }
+    else if (!state.read) {
+      shownSkySummary = null;
+      const message = payload.empty_home ? 'No monitor readings yet.' : 'The summary didn’t load. Refresh to try again.';
+      $('summary').innerHTML = `<p class="sx-none">${message}</p>`;
+    }
     else renderRead(state.read, true, why);
     syncSkyAir(); return { freshSummary: null };
   } finally {

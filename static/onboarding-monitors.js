@@ -95,7 +95,16 @@
     recovery.hidden = !configured || !candidates.length;
     if (candidates.length) {
       const content = $('setup-token-candidates'); content.replaceChildren(node('p', 'Ask your agent to select one of these account monitors:'));
-      candidates.forEach(row => { const p = node('p', `${row.name} · ${row.kind} · ID ${row.id}`); p.append(node('code', `./homeair setup --${row.kind}-id ${row.id}`)); content.append(p); });
+      candidates.forEach(row => {
+        const knownKind = row.kind === 'indoor' || row.kind === 'outdoor';
+        const label = knownKind ? `${row.name} · ${row.kind} · ID ${row.id}` :
+          `${row.name} · ID ${row.id}. Choose the command for where you use this monitor, indoors or outdoors.`;
+        const p = node('p', label);
+        for (const kind of knownKind ? [row.kind] : ['indoor', 'outdoor']) {
+          p.append(node('code', `./homeair setup --${kind}-id ${row.id}`));
+        }
+        content.append(p);
+      });
     }
     const fills = rows.map(row => row.history?.fill?.state);
     $('setup-history-retry').hidden = !configured || !state.capabilities.edit || fills.includes('running') || !fills.includes('failed');

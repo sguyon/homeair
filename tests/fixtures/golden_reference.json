@@ -657,6 +657,10 @@
      }
     ],
     "settings": {
+     "appliances": [
+      "dehumidifier",
+      "ac_dry"
+     ],
      "limits": {
       "co2": 800,
       "pm": 15,
@@ -1624,6 +1628,10 @@
      }
     ],
     "settings": {
+     "appliances": [
+      "dehumidifier",
+      "ac_dry"
+     ],
      "limits": {
       "co2": 800,
       "pm": 15,

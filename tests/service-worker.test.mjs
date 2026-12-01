@@ -58,7 +58,35 @@ test('installation also leaves a no-store setup page out of the shell cache', as
 });
 
 
-test('activation removes v5 pages and keeps the new worker cache', async () => {
+test('onboarding always uses the network, including when an older offline copy exists', async () => {
+  const listeners = {};
+  const origin = 'https://home.example';
+  let offline = false;
+  const context = vm.createContext({
+    self: { location: { origin }, addEventListener: (name, fn) => { listeners[name] = fn; } },
+    URL, Request, Response,
+    fetch: async (_request, options) => {
+      assert.equal(options.cache, 'no-store');
+      if (offline) throw Error('offline');
+      return new Response('current setup');
+    },
+    caches: { match: assert.fail, open: assert.fail },
+  });
+  vm.runInContext(readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), context);
+  for (const path of ['/setup?step=monitors', '/api/onboarding', '/api/onboarding/location']) {
+    const request = new Request(origin + path);
+    let response;
+    const event = { request, respondWith: value => { response = value; } };
+    offline = false;
+    listeners.fetch(event);
+    assert.equal(await (await response).text(), 'current setup');
+    offline = true;
+    listeners.fetch(event);
+    await assert.rejects(response, /offline/);
+  }
+});
+
+test('activation removes older cached setup state and keeps the new worker cache', async () => {
   const listeners = {};
   const removed = [];
   const opened = [];
@@ -66,7 +94,7 @@ test('activation removes v5 pages and keeps the new worker cache', async () => {
     self: { addEventListener: (name, callback) => { listeners[name] = callback; }, clients: { claim() {} } },
     caches: {
       open: async name => { opened.push(name); return { put: async () => {} }; },
-      keys: async () => ['aq-dashboard-v5', ...opened],
+      keys: async () => ['aq-dashboard-v7', ...opened],
       delete: async name => { removed.push(name); },
     },
     URL, Request, Response,
@@ -77,7 +105,8 @@ test('activation removes v5 pages and keeps the new worker cache', async () => {
   let done;
   listeners.activate({ waitUntil: promise => { done = promise; } });
   await done;
-  assert.deepEqual(removed, ['aq-dashboard-v5']);
+  assert.deepEqual(removed, ['aq-dashboard-v7']);
+  assert.notEqual(opened[0], 'aq-dashboard-v7');
   assert.equal(opened.length, 1);
   assert.equal(removed.includes(opened[0]), false);
 });

@@ -142,6 +142,18 @@ def test_browser_saves_once_and_polls_without_issuing_forms(home):
     ]
 
 
+@pytest.mark.parametrize("mode", ["no_token", "demo"])
+def test_onboarding_responses_forbid_storage_in_home_and_demo(home, monkeypatch, mode):
+    client, _ = home
+    monkeypatch.setattr(server, "MODE", mode)
+    status = client.get("/api/onboarding", base_url=BASE)
+    assert status.status_code == 200
+    assert status.headers["Cache-Control"] == "no-store"
+    refused = client.post("/api/onboarding/location", base_url=BASE, json={})
+    assert refused.status_code == 403
+    assert refused.headers["Cache-Control"] == "no-store"
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
@@ -370,6 +382,7 @@ def test_location_save_keeps_household_and_exact_point_only_in_local_form(
         response.get_json()["place"]["lat"] == 40.76
         and response.get_json()["place"]["lon"] == -73.99
     )
+    assert response.headers["Cache-Control"] == "no-store"
     assert response.get_json()["_private_point"] == [-73.9858, 40.7581]
     assert bootstrap(c)["_private_point"] == [-73.9858, 40.7581]
     assert "40.7581" not in c.get('/api/onboarding', base_url=BASE).get_data(as_text=True)

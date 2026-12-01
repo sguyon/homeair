@@ -353,8 +353,12 @@ def compress(resp):
 def api_headers(resp):
     """No browser HTTP caching of live data (the server cache does that); say how fresh the answer is."""
     if request.path.startswith("/api/"):
-        # never kept: the token form, and the setup state the Connected card polls while setup restarts the app
-        resp.headers["Cache-Control"] = "no-store" if request.path in ("/api/token", "/api/setup") or request.path.startswith(("/api/agent/", "/api/alerts")) else "no-cache"
+        private = (request.path in ("/api/token", "/api/setup", "/api/onboarding")
+                   or request.path.startswith(("/api/onboarding/", "/api/agent/", "/api/alerts")))
+        if private:
+            resp.headers["Cache-Control"] = "no-store"
+        elif not resp.cache_control.no_store:
+            resp.headers["Cache-Control"] = "no-cache"
         if getattr(g, "cache_state", None):
             resp.headers["X-Cache"] = g.cache_state
             resp.headers["X-Data-Age"] = str(g.cache_age)
@@ -690,6 +694,14 @@ ONBOARDING_PATH = config_path(CFG)
 ONBOARDING_TARGET = ONBOARDING_PATH.resolve() if ONBOARDING_PATH is not None else None
 
 ACCOUNT_MATCH = {}  # latest token matching outcome; never credentials or raw account rows
+PUBLIC_MATCH_NOTICES = {
+    'choice_needed': 'An account monitor still needs to be selected on the computer running Home Air.',
+    'partial': 'Some selected monitors still need to be matched to the AirGradient account.',
+    'failed': 'Home Air could not finish saving the account monitor selection.',
+    'needs_local_setup': 'Finish monitor selection on the computer running Home Air.',
+    'no_monitors': 'No account monitor has been selected.',
+    'ready': 'The account monitor selection is saved.',
+}
 
 
 def onboarding_target_writable():
@@ -907,10 +919,12 @@ def onboarding_view():
         selected = any(getattr(cfg.place, kind + '_id') is not None for kind in ('indoor','outdoor'))
         state['token'] = {'configured':configured, 'pending_load':configured and not bool(real_value(TOKEN)),
                           'matching':ACCOUNT_MATCH.get('matching', 'ready' if configured and selected else 'pending' if configured else 'not_added')}
-        if ACCOUNT_MATCH.get('notice'):
-            state['token']['notice'] = ACCOUNT_MATCH['notice']
         if capabilities['edit'] and token_setup.form_request(request):
             state['token']['candidates'] = ACCOUNT_MATCH.get('candidates') or []
+            if ACCOUNT_MATCH.get('notice'):
+                state['token']['notice'] = ACCOUNT_MATCH['notice']
+        elif ACCOUNT_MATCH.get('notice') and state['token']['matching'] in PUBLIC_MATCH_NOTICES:
+            state['token']['notice'] = PUBLIC_MATCH_NOTICES[state['token']['matching']]
         if POLLER is not None:
             state['also_found'] = {kind:len(rows) for kind,rows in POLLER.others().items()}
 

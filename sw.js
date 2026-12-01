@@ -1,3 +1,4 @@
+// v8: discard stored onboarding responses and always fetch setup from the network.
 // v7: the push and notificationclick handlers show alerts.
 // v6: discard pages cached before the token setup form's security fixes.
 // v5: the manifest and icons are network-first. v4 kept the manifest cache-first under a fixed cache name,
@@ -5,7 +6,7 @@
 // v4: the page's CSS and JS moved to /static/, with a ?v=<content hash> the server adds.
 // v3: pages are network-first (v2 served a cached page until the cache name changed),
 // only GET responses are cached, and history is cached once per monitor.
-const CACHE_NAME = 'aq-dashboard-v7';
+const CACHE_NAME = 'aq-dashboard-v8';
 const STATIC_ASSETS = [
   '/',
   'https://cdn.jsdelivr.net/npm/chart.js@4',
@@ -67,6 +68,11 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   const sameOrigin = url.origin === self.location.origin;
   if (!sameOrigin && !CROSS_ORIGIN_OK.includes(url.hostname)) return;
+
+  if (sameOrigin && (url.pathname === '/setup' || url.pathname === '/api/onboarding' || url.pathname.startsWith('/api/onboarding/'))) {
+    event.respondWith(fetch(request, { cache: 'no-store' }));
+    return;
+  }
 
   if (sameOrigin && url.pathname.startsWith('/api/')) {
     const key = cacheKey(request, url);

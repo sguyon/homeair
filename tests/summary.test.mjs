@@ -59,12 +59,18 @@ test('an empty-home Summary still plots a temperature forecast when one is avail
 
 test('a saved summary expires on the server deadline or changed household, regardless of JSON key order', () => {
   const { summaryCurrent } = require('../static/summary.js');
-  const app = { profiles: { asthma: true, runner: false }, limits: { pm: 9, co2: 800 }, stove: null };
-  const summary = { valid_until: '2026-11-29T18:10:00Z', settings: { profiles: { runner: false, asthma: true }, limits: { co2: 800, pm: 9 }, stove: null } };
+  const app = { profiles: { asthma: true, runner: false }, limits: { pm: 9, co2: 800 }, appliances: ['dehumidifier'], stove: null };
+  const summary = { valid_until: '2026-11-29T18:10:00Z', settings: { profiles: { runner: false, asthma: true }, limits: { co2: 800, pm: 9 }, appliances: ['dehumidifier'], stove: null } };
   assert.equal(summaryCurrent(summary, app, new Date('2026-11-29T18:09:59Z')), true);
   assert.equal(summaryCurrent(summary, app, new Date('2026-11-29T18:10:00Z')), false);
   assert.equal(summaryCurrent(summary, { ...app, stove: 'gas' }, new Date('2026-11-29T18:09:59Z')), false);
   assert.equal(summaryCurrent(summary, { ...app, limits: { ...app.limits, pm: 15 } }, new Date('2026-11-29T18:09:59Z')), false);
+  const beforeExpiry = new Date('2026-11-29T18:09:59Z');
+  assert.equal(summaryCurrent(summary, { ...app, appliances: [] }, beforeExpiry), false);
+  assert.equal(summaryCurrent(summary, { ...app, appliances: ['ac_dry'] }, beforeExpiry), false);
+  assert.equal(summaryCurrent({ ...summary, settings: { ...summary.settings, appliances: undefined } }, { ...app, appliances: [] }, beforeExpiry), false);
+  assert.equal(summaryCurrent(summary, { ...app, state: 'empty' }, beforeExpiry), false);
+  assert.equal(summaryCurrent({ ...summary, empty_home: true }, app, beforeExpiry), false);
 });
 
 test('when passed is dropped', () => {

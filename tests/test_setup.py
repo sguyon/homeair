@@ -157,6 +157,47 @@ outdoor_from="area"
     assert code and path.read_text()==before and '7001' in out and '--indoor-id' in out
 
 
+@pytest.mark.parametrize('source', ['nearby', 'map unavailable', 'already set'])
+def test_first_indoor_account_choice_after_location(root, capsys, calls, monkeypatch, source):
+    path = root / 'config.toml'
+    text = '[place]\nname="Test area"\nlat=40.7049\nlon=-73.9951\ntimezone="America/New_York"\n'
+    if source == 'already set':
+        text += '[sources]\noutdoor_from="area"\n'
+    path.write_text(text)
+    monkeypatch.setattr(setup, 'account_rows', lambda token: [INDOOR, {**INDOOR, 'locationId':7003, 'locationName':'Office'}])
+    requested = []
+    def fetch_area(lat, lon, km):
+        requested.append((lat, lon))
+        if source == 'map unavailable':
+            raise requests.ConnectionError('offline')
+        return [{'locationId':9001, 'latitude':40.7049, 'longitude':-73.9951, 'timestamp':NOW}]
+    monkeypatch.setattr(setup.publicmap, 'fetch_area', fetch_area)
+    code, out = run(root, capsys, '--indoor-id', '7003')
+    assert code == 0, out
+    cfg = home(root)
+    assert (cfg.place.indoor, cfg.place.indoor_id, cfg.place.outdoor) == ('Office', 7003, None)
+    assert cfg.outdoor_from == {'nearby':9001, 'map unavailable':'model', 'already set':'area'}[source]
+    assert requested == ([] if source == 'already set' else [(40.70, -74.00)])
+    assert calls == ['start_app', 'live']
+
+
+def test_account_selection_preserves_settings_changed_during_source_lookup(root, capsys, calls, monkeypatch):
+    path = root / 'config.toml'
+    original = '[place]\nname="Test area"\nlat=40.7\nlon=-74.0\ntimezone="America/New_York"\n'
+    path.write_text(original)
+    concurrent = original + '[profiles]\nrunner=true\n'
+
+    def fetch_area(lat, lon, km):
+        path.write_text(concurrent)
+        return []
+
+    monkeypatch.setattr(setup.publicmap, 'fetch_area', fetch_area)
+    code, out = run(root, capsys, '--indoor-id', str(INDOOR['locationId']))
+    assert code != 0 and 'Settings changed' in out
+    assert path.read_text() == concurrent
+    assert calls == []
+
+
 def test_default_command_prepares_editor_file(root, capsys, calls):
     code, out = run(root, capsys, env={})
     assert code == 0 and "API token" in out   # with nothing found, the token is the way in (on the page)
@@ -309,19 +350,19 @@ def test_public_source_requests_rounded_place_but_ranks_from_exact(monkeypatch):
         return real_suggest(world, lat, lon, now)
 
     monkeypatch.setattr(setup.publicmap, "suggest", suggest)
-    assert setup.outdoor_source(place) == 9001
+    assert setup.outdoor_source(place.lat, place.lon) == 9001
     params = seen[0]
     assert (params["ymin"] + params["ymax"]) / 2 == pytest.approx(40.7)
     assert (params["xmin"] + params["xmax"]) / 2 == pytest.approx(-74.0)
     assert params["ymax"] >= 40.8485
     # Radius must also depend only on the rounded centre, never the exact position within its cell.
-    assert setup.outdoor_source(setup.Place(40.7001, -73.9999, "Test home", "test", "test")) == 9002
+    assert setup.outdoor_source(40.7001, -73.9999) == 9002
     assert seen[1] == params
     # Near the pole, box()'s longitude floor puts a box-edge monitor within the 3 km source limit.
     # It is inside the old exact box (east edge -59.62212), outside the rounded unpadded one (-59.62702).
     monitors[:] = [{"locationId": 9003, "latitude": 89.9049, "longitude": -59.623, "measuredAt": NOW}]
     monkeypatch.setattr(setup.publicmap, "suggest", real_suggest)
-    assert setup.outdoor_source(setup.Place(89.9049, -73.9951, "Test home", "test", "test")) == 9003
+    assert setup.outdoor_source(89.9049, -73.9951) == 9003
     assert (seen[2]["xmin"] + seen[2]["xmax"]) / 2 == pytest.approx(-74.0)
     assert seen[2]["xmax"] > -59.623
 
@@ -1451,7 +1492,7 @@ def test_widened_public_box_does_not_change_the_polar_pick(monkeypatch):
     monkeypatch.setattr(setup.publicmap.upstream, 'get', lambda *a, **kw: Resp())
     # Move the newly admitted candidate closer than the original while keeping it outside the old box.
     monitors[0]['longitude'] = 14.6  # 2.83 km; old edge 14.373°
-    assert setup.outdoor_source(place) == 9002
+    assert setup.outdoor_source(place.lat, place.lon) == 9002
 
 
 @pytest.mark.parametrize('lat,lon', [(0, 180.00125), (89.9, 0), (-89.9, -179.999)])

@@ -68,7 +68,8 @@ def test_json_token_save_keeps_accepted_token_when_account_choice_is_ambiguous(h
     monkeypatch.setenv('AIRGRADIENT_TOKEN','')
     monkeypatch.setattr(server,'start_alerts',lambda:None)
     monkeypatch.setattr(sources,'_cache',{})
-    rows=[{'locationId':mid,'locationName':name,'locationType':'indoor'} for mid,name in [(7001,'Bedroom'),(7003,'Office')]]
+    choices = [(9876541, 'Synthetic North Loft'), (9876543, 'Synthetic South Loft')]
+    rows=[{'locationId':mid,'locationName':name,'locationType':'indoor'} for mid,name in choices]
     monkeypatch.setattr(sources,'validate_token',lambda candidate:rows)
     token='synthetic-valid-token'
     original=path.read_text()
@@ -77,7 +78,25 @@ def test_json_token_save_keeps_accepted_token_when_account_choice_is_ambiguous(h
     assert response.status_code==200 and response.is_json
     saved=response.get_json()
     assert saved['token']['configured'] is True and saved['token']['matching']=='choice_needed'
-    assert {row['id'] for row in saved['token']['candidates']}=={7001,7003}
+    assert {row['id'] for row in saved['token']['candidates']} == {mid for mid, _ in choices}
+    assert all(name in saved['token']['notice'] for _, name in choices)
+    def check_read_only(**request_options):
+        for route in ('/setup', '/api/onboarding'):
+            remote = c.get(route, base_url=BASE, **request_options)
+            assert remote.status_code == 200
+            body = remote.get_data(as_text=True)
+            assert all(str(mid) not in body and name not in body for mid, name in choices)
+            if remote.is_json:
+                public = remote.get_json()['token']
+                assert public['matching'] == 'choice_needed' and public['notice']
+                assert 'candidates' not in public
+
+    check_read_only(headers={'X-Forwarded-For': '192.0.2.1'})
+    check_read_only(environ_overrides={'REMOTE_ADDR': '192.168.1.5'})
+    check_read_only(headers={'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'cors'})
+    with monkeypatch.context() as hosted:
+        hosted.setenv('RAILWAY_ENVIRONMENT', 'test')
+        check_read_only()
     assert server.TOKEN==token and token not in response.get_data(as_text=True)
     assert 'AIRGRADIENT_TOKEN='+token in server.env_path.read_text()
     again=c.post('/api/token',base_url=BASE,json={'setup_nonce':saved['nonce'],'token':'replacement-must-not-save'},headers=ORIGIN)

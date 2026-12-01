@@ -18,7 +18,7 @@ The [`data-v2`](https://github.com/sguyon/homeair/releases/tag/data-v2) release 
 
 Road geometry uses [OpenStreetMap](https://www.openstreetmap.org/copyright) via Geofabrik and BBBike. The derivative database is under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), © OpenStreetMap contributors. US traffic counts use [FHWA HPMS 2024](https://geodata.bts.gov/datasets/5e6a977c2d7c4ec1bdc82e684d3384f2/about), US public domain. New York City roadway speeds credit [NYC DOT, NYC Open Data](https://data.cityofnewyork.us/d/i4gi-tjb9). The London A102 southern approach has one historical 2024 count from the [UK Department for Transport](https://roadtraffic.dft.gov.uk/count-points/92178) under [OGL v3](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). See the release’s `ATTRIBUTION.md` and `sources.json`. The app does not query live congestion.
 
-Each Home Air version pins the current road-data catalog. A saved automatic road keeps the package it came from, even after an app update. Older saved road files remain readable. A home with saved roads does not need to run setup again for this release.
+Each Home Air version pins its road-data catalog. Within the supported data-v2 format, saved automatic roads keep their package and switches. Install Home Air afresh when moving from earlier or intermediate road formats.
 
 The prepared format keeps road groups, line geometry in a spatial index, and optional observations attached to road pieces. Observations include a metric, value, year, source and method. A historical count is not a speed measurement, and adding an unsupported metric does not change Home Air’s timing rules.
 

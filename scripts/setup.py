@@ -8,6 +8,7 @@ The railway command transfers saved settings through stdin. --live checks a runn
 import argparse
 import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -264,13 +265,13 @@ def choose_monitors(rows, args):
         raise SetupError(str(error)) from None
 
 
-def outdoor_source(place):
+def outdoor_source(lat, lon):
     """An indoor-only home's outdoor source, chosen once: the nearest public monitor reporting within
     publicmap.NEARBY_SOURCE_KM (its id on AirGradient's map, saved as outdoor_from; the app then reads that one monitor
     alone), "area" or "model". One request around the rounded place, widened by half a cell's diagonal (at most about
     0.8 km) plus a margin. The exact place stays on this computer for distance ranking."""
     try:
-        return publicmap.select_outdoor_source(place.lat, place.lon)
+        return publicmap.select_outdoor_source(lat, lon)
     except Exception:  # optional public discovery must never block household setup
         print("AirGradient's public map didn't answer. Outdoor air will be an estimate from Open-Meteo's forecast.")
         return "model"
@@ -633,7 +634,7 @@ def setup(args, env, root):
     rows = account_rows(token)
     monitors = choose_monitors(rows, args)
     place = resolve_place(args)
-    outdoor = outdoor_source(place) if "outdoor" not in monitors else None
+    outdoor = outdoor_source(place.lat, place.lon) if "outdoor" not in monitors else None
     path = root / "config.toml"
     old = path.read_text(encoding="utf-8") if path.exists() else None
     try:
@@ -692,7 +693,7 @@ def set_home(args, profiles, env, root):
     place = None
     if args.address or args.lat is not None or args.lon is not None:
         place = resolve_place(args)
-        selected_source = outdoor_source(place) if not (current.get("outdoor_serial") or current.get("outdoor_id")) else None
+        selected_source = outdoor_source(place.lat, place.lon) if not (current.get("outdoor_serial") or current.get("outdoor_id")) else None
         text = onboarding.location_patch(text, place, selected_source)
     load_config({"CONFIG_TOML": text}, root)   # a bad value stops here, before the file changes
     if text != old:
@@ -1501,33 +1502,46 @@ def parser():
 
 
 def select_account_monitor(args, env, root):
-    """Explicit account IDs change only those monitor slots, never the household answers."""
+    """Save the requested monitors and choose an outdoor source for a first indoor-only setup."""
     path = root / 'config.toml'
     if not path.exists():
         raise SetupError('Run ./homeair setup first to prepare the local settings.')
     token = env_key('AIRGRADIENT_TOKEN', env) or env_key('AIRGRADIENT_TOKEN', saved_keys(root))
     if not token:
         raise SetupError('Add your AirGradient token on the local Monitors page, then run this command again.')
-    revision = config.revision(path)
+    original = path.read_bytes()
+    revision = hashlib.sha256(original).hexdigest()
     rows = account_rows(token)  # validation outside the final read/check/write
     kinds = tuple(kind for kind in KINDS if getattr(args, kind + '_id') is not None)
     try:
         chosen = sources.choose_monitors(rows, kinds=kinds, **{kind + '_id':getattr(args, kind + '_id') for kind in kinds})
     except sources.MonitorChoice as error:
         raise SetupError(str(error)) from None
-    def transform(text):
-        previous = config.load_config({'CONFIG_TOML':text})
-        values = {}
-        for kind, row in chosen.items():
-            same = getattr(previous.place, kind + '_id') == row['locationId']
-            values[kind] = {kind: publicmap.plain_text(row.get('locationName') or '') or phrases.PLACE_DEFAULTS[kind],
-                            kind + '_id':row['locationId']}
-            if not same:
-                values[kind].update({kind + '_serial':str(row.get('serialno') or '').strip().lower() or None,
-                                    kind + '_host':None})
-        return config.set_monitor_keys(text, values)
+    text = original.decode('utf-8')
+    previous = config.load_config({'CONFIG_TOML':text})
+    values = {}
+    for kind, row in chosen.items():
+        same = getattr(previous.place, kind + '_id') == row['locationId']
+        values[kind] = {kind: publicmap.plain_text(row.get('locationName') or '') or phrases.PLACE_DEFAULTS[kind],
+                        kind + '_id':row['locationId']}
+        if not same:
+            values[kind].update({kind + '_serial':str(row.get('serialno') or '').strip().lower() or None,
+                                 kind + '_host':None})
+    source_choice = None
+    if ('indoor' in chosen and 'outdoor' not in chosen and previous.place.outdoor is None
+            and previous.outdoor_from is None and config.located(previous)):
+        place = parsed_place(text)
+        source_choice = outdoor_source(place['lat'], place['lon'])
+
+    def transform(current):
+        updated = config.set_monitor_keys(current, values)
+        if source_choice is not None:
+            updated = config.set_keys(updated, 'sources', {'outdoor_from': source_choice})
+        return updated
+
     config.edit(path, revision, transform)
-    print('Monitor selection saved. All other home settings are kept.')
+    print('Monitor selection and outdoor source saved.' if source_choice is not None else
+          'Monitor selection saved. All other home settings are kept.')
     if start_app(env, root):
         return 1
     return live(f'http://localhost:{started_port(env, root)}', env, root, wait=LIVE_RETRY_SECONDS)
