@@ -1144,7 +1144,10 @@ def status(env, root):
     print("Your home")
     place = cfg.place if cfg is not None else None
     has_place = place is not None and place.name is not None
-    print(f"  Address: {place.name if has_place else 'not set (to set it: say "set up my home in Home Air" to a coding agent in this folder)'}")
+    address = place.name if has_place else (
+        'not set (to set it: say "set up my home in Home Air" to a coding agent in this folder)'
+    )
+    print(f"  Address: {address}")
     on = [k for k, v in cfg.profiles.items() if v] if cfg is not None else []
     print(f"  Who lives here: {', '.join(on) or 'none set'}")
     print(f"  AirGradient API token: {'added' if token else f'not added (to add your past readings to the charts: {CONNECT_CMD})'}")

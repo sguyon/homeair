@@ -64,6 +64,8 @@ The setup (`SETUP.md`, `scripts/setup.py`, the token page) is a stranger's first
 
 ## Layout
 
+Start with the [code map](docs/architecture.md) to find the owning module and its first test.
+
 - `server.py`: the Flask app, its routes and page, config loading and startup.
 - `token_setup.py`: local token entry guards (this computer, an address typed as localhost, 127.0.0.1 or [::1] with the app's port, no proxy or tunnel, not in a container or on a hosted copy), the browser cookie the page sets, one-use form values and rate limit; `templates/token_card.html` is the card.
 - `sources.py`: the outside sources, monitor history, outdoor source for indoor-only homes, and their shared cache. It also owns the read order for each monitor, in one place (`home_rows`): the Wi-Fi reading when it is under 90 s old, else the cloud's row when there's a token, else the last stored reading marked stale (`via`: `local`, `cloud` or `stale`; `/health` names each monitor's source by kind). `start_fill` fills the store's gaps from the cloud (7 days, one call per monitor) at start, when a token is saved and when reads resume after a long gap.
