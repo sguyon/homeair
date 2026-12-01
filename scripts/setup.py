@@ -10,7 +10,6 @@ import base64
 import contextlib
 import io
 import json
-import math
 import os
 import re
 import shutil
@@ -40,15 +39,13 @@ import road_data
 import place_lookup
 import sources  # installs the request-log filter that hides query credentials
 import token_setup
+import onboarding
 from config import (ENV_FILE_MODE, PLACE_DECIMALS, PROFILES, ConfigError, defines,
                     env_key, load_config, parse_dotenv, public_view, write_env_key)
 
 from road_data import EXACT_DECIMALS
 from upstream import USER_AGENT
 LOOKUP_TIMEOUT = 15  # seconds for account and app-health checks; geocoding has its own bounded timeout.
-PLACE_HALF_CELL_DEG = 10 ** -PLACE_DECIMALS / 2  # degrees: half the rounded place's 0.01° cell, for its worst-case shift
-PUBLIC_AREA_MARGIN_KM = 1  # km: keep the existing public-map box margin beyond AREA_KM
-PUBLIC_ROUNDING_MARGIN_KM = 0.05  # km: extra beyond the half-cell diagonal for box precision and latitude variation
 LIVE_RETRY_SECONDS = 10  # --live keeps trying this long when the page doesn't answer yet: an app started a moment ago (a Codex run checked 5 times too early).
 LIVE_TIMEOUT = 30  # seconds: a running page may be waiting on its outside sources.
 DEFAULT_PORT = 5555  # server.py's local port without PORT.
@@ -273,15 +270,7 @@ def outdoor_source(place):
     alone), "area" or "model". One request around the rounded place, widened by half a cell's diagonal (at most about
     0.8 km) plus a margin. The exact place stays on this computer for distance ranking."""
     try:
-        lat, lon = round(place.lat, PLACE_DECIMALS), round(place.lon, PLACE_DECIMALS)
-        rounding_km = publicmap.KM_PER_DEG * PLACE_HALF_CELL_DEG * math.hypot(1, math.cos(math.radians(lat)))
-        world = publicmap.fetch_area(lat, lon, publicmap.AREA_KM + PUBLIC_AREA_MARGIN_KM + rounding_km + PUBLIC_ROUNDING_MARGIN_KM)
-        # The extra fetch margin protects coverage, not eligibility: preserve the old exact-centred box locally.
-        bounds = publicmap.box(place.lat, place.lon, publicmap.AREA_KM + PUBLIC_AREA_MARGIN_KM)
-        world = [m for m in world if bounds["ymin"] <= m["latitude"] <= bounds["ymax"]
-                 and bounds["xmin"] <= m["longitude"] <= bounds["xmax"]]
-        pick, _, _ = publicmap.suggest(world, place.lat, place.lon, datetime.now(timezone.utc))
-        return pick
+        return publicmap.select_outdoor_source(place.lat, place.lon)
     except Exception:  # optional public discovery must never block household setup
         print("AirGradient's public map didn't answer. Outdoor air will be an estimate from Open-Meteo's forecast.")
         return "model"
@@ -337,7 +326,7 @@ def update_config(old, place, monitors, profiles, outdoor, profiles_asked):
         values["pollen_zip"] = place.zip
     if place.region:
         values["region"] = place.region
-    text = config.set_keys(old, "place", values)
+    text = config.set_keys(onboarding.location_patch(old, place), "place", values)
     kept = kept_monitor_keys(old, monitors)
     drop = {"place": {"country": place.country, **{k: None for k in ("pollen_zip", "region") if k not in values}}}
     for kind in KINDS:
@@ -703,20 +692,8 @@ def set_home(args, profiles, env, root):
     place = None
     if args.address or args.lat is not None or args.lon is not None:
         place = resolve_place(args)
-        values = {"name": place.name, "lat": place.lat, "lon": place.lon, "timezone": place.timezone}
-        if place.country == "US" and place.zip:
-            values["pollen_zip"] = place.zip
-        if place.region:
-            values["region"] = place.region
-        text = config.set_keys(text, "place", values)
-        text = config.set_monitor_keys(text, {"place": {"country": place.country}})
-        if not (current.get("outdoor_serial") or current.get("outdoor_id")):   # no outdoor monitor: the outdoor source, once
-            text = config.set_keys(text, "sources", {"outdoor_from": outdoor_source(place)})
-        if place.country and place.country != "US":
-            text = config.set_keys(text, "sources", {"smoke": False})
-        if "temp_unit" not in (tomllib.loads(old).get("home") or {}):
-            text = config.set_keys(text, "home", {"temp_unit": temp_unit(place)})
-        text = clear_moved_roads(text, current, place)
+        selected_source = outdoor_source(place) if not (current.get("outdoor_serial") or current.get("outdoor_id")) else None
+        text = onboarding.location_patch(text, place, selected_source)
     load_config({"CONFIG_TOML": text}, root)   # a bad value stops here, before the file changes
     if text != old:
         backup = config.backup_config(path)
@@ -1044,17 +1021,17 @@ def status(env, root):
     place = cfg.place if cfg is not None else None
     has_place = place is not None and place.name is not None
     address = place.name if has_place else (
-        'not set (to set it: say "set up my home in Home Air" to a coding agent in this folder)'
+        f'not set (open http://localhost:{port}/setup?step=location)'
     )
     print(f"  Address: {address}")
     on = [k for k, v in cfg.profiles.items() if v] if cfg is not None else []
     print(f"  Who lives here: {', '.join(on) or 'none set'}")
-    print(f"  AirGradient API token: {'added' if token else f'not added (to add your past readings to the charts: {CONNECT_CMD})'}")
+    print(f"  AirGradient API token: {'added' if token else f'not added (open http://localhost:{port}/setup?step=monitors)'}")
     linked = bool(agent_record(root)["links"])
     url = (root / URL_FILE).read_text(encoding="utf-8").strip() if (root / URL_FILE).exists() else ""
     print(f"  Skill for coding agents: {('added' + (f', reads {url}' if url else '')) if linked else f'not added (to ask about the air from any folder: {AGENT_ON_CMD})'}")
     if cfg is not None and not has_place:
-        nexts.append('open a coding agent in this folder and say "set up my home in Home Air"')
+        nexts.append(f'open http://localhost:{port}/setup?step=location')
 
     print("On a home server or a hosted server")
     missing = [w for w, ok in (("the AirGradient API token", token), ("the address", has_place)) if not ok]
@@ -1441,11 +1418,18 @@ def open_page(url, env):
 
 def one_run(env, root):
     """Bare setup: find the home, start it, keep it running, connect the agent, open the page, check it. It asks nothing.
-    Nothing found is not a failure: the page opens on the token card and the run ends without the live check."""
+    Nothing found is not a failure: the page opens setup and the run ends without the live check."""
+    new_home = not (root / 'config.toml').exists()
     prepare_env(root)
     code = find_home(env, root)
     if code:
         return code
+    progress_path = root / onboarding.PROGRESS_NAME
+    if new_home:
+        try:
+            onboarding.write_progress(progress_path, {'last_step':'location'})
+        except OSError:
+            print('The page can save your settings, but setup progress could not be recorded.')
     code = start_app(env, root)
     if code:
         return code
@@ -1456,13 +1440,15 @@ def one_run(env, root):
     print(f"To ask a coding agent about the air at home from any folder: {AGENT_ON_CMD}")
     port = started_port(env, root)
     url = f"http://localhost:{port}"
-    # The home when there is something to read; the token form when nothing answered on the Wi-Fi and no token is saved
-    open_page(url if has_saved_token(env, root) or known_serials(root) else token_link(port), env)
+    progress = onboarding.read_progress(progress_path)
+    unfinished = bool(progress) and not progress.get('finished', False)
+    opened = url + '/setup' if new_home or unfinished else url
+    open_page(opened, env)
+    print(f'Home Air is open at {opened}. Location, Profiles and Monitors are optional steps on the page.')
     if not has_saved_token(env, root) and not known_serials(root):
         # Written to the person, so an agent can pass it on as it is (SETUP.md) and someone running setup reads it the same way
-        print(f"Nothing is read yet: no AirGradient monitor answered on your Wi-Fi, so Home Air needs your AirGradient "
-              f"API token. The page that just opened at {url} shows how to add the token (about 1 min). "
-              f"{CONNECT_CMD} --wait says when it's saved.")
+        print(f"Nothing is read yet: no AirGradient monitor answered on your Wi-Fi. The Monitors step shows how to add "
+              f"your AirGradient API token (about 1 min), or Skip opens the dashboard. {CONNECT_CMD} --wait checks whether a token is saved.")
         return 0
     if has_saved_token(env, root):
         try:
@@ -1511,6 +1497,39 @@ def parser():
     return ap
 
 
+def select_account_monitor(args, env, root):
+    """Explicit account IDs change only those monitor slots, never the household answers."""
+    path = root / 'config.toml'
+    if not path.exists():
+        raise SetupError('Run ./homeair setup first to prepare the local settings.')
+    token = env_key('AIRGRADIENT_TOKEN', env) or env_key('AIRGRADIENT_TOKEN', saved_keys(root))
+    if not token:
+        raise SetupError('Add your AirGradient token on the local Monitors page, then run this command again.')
+    revision = config.revision(path)
+    rows = account_rows(token)  # validation outside the final read/check/write
+    kinds = tuple(kind for kind in KINDS if getattr(args, kind + '_id') is not None)
+    try:
+        chosen = sources.choose_monitors(rows, kinds=kinds, **{kind + '_id':getattr(args, kind + '_id') for kind in kinds})
+    except sources.MonitorChoice as error:
+        raise SetupError(str(error)) from None
+    def transform(text):
+        previous = config.load_config({'CONFIG_TOML':text})
+        values = {}
+        for kind, row in chosen.items():
+            same = getattr(previous.place, kind + '_id') == row['locationId']
+            values[kind] = {kind: publicmap.plain_text(row.get('locationName') or '') or phrases.PLACE_DEFAULTS[kind],
+                            kind + '_id':row['locationId']}
+            if not same:
+                values[kind].update({kind + '_serial':str(row.get('serialno') or '').strip().lower() or None,
+                                    kind + '_host':None})
+        return config.set_monitor_keys(text, values)
+    config.edit(path, revision, transform)
+    print('Monitor selection saved. All other home settings are kept.')
+    if start_app(env, root):
+        return 1
+    return live(f'http://localhost:{started_port(env, root)}', env, root, wait=LIVE_RETRY_SECONDS)
+
+
 def main(argv, env, root=ROOT):
     if argv[:1] == ["railway"]:
         ap = argparse.ArgumentParser(description="Send saved config and keys to a Railway service through stdin.")
@@ -1550,6 +1569,8 @@ def main(argv, env, root=ROOT):
         if args.road_package_index is not None and not args.address and args.lat is None and args.lon is None:
             raise SetupError("--road-package-index needs --address or both --lat and --lon so setup can find the country.", 2)
         if not args.address and args.lat is None and args.lon is None and args.profiles is None:
+            if args.indoor_id is not None or args.outdoor_id is not None:
+                return select_account_monitor(args, env, root)
             return one_run(env, root)
         return setup(args, env, root)
     except (SetupError, ConfigError, OSError, UnicodeError) as error:

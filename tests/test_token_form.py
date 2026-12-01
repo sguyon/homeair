@@ -21,6 +21,7 @@ BASE = "http://localhost:5555"
 @pytest.fixture
 def local(monkeypatch, tmp_path):
     monkeypatch.setattr(sources, "runtime", server)
+    monkeypatch.setattr(server.publicmap, 'fetch_area', lambda *a, **k: [])  # setup's optional public-source lookup stays offline
     monkeypatch.setattr(server, "TOKEN", "")
     monkeypatch.setattr(server, "MODE", "no_token")
     (tmp_path / "home").mkdir()
@@ -107,7 +108,8 @@ def test_nonlocal_requests_never_get_or_submit_form(local):
 
 def test_local_page_shows_the_box_to_the_owner(local):
     """A one-use value and an HttpOnly Strict cookie come with the page itself."""
-    response = local.get("/", base_url=BASE)   # no_token: the page is the box
+    assert 'type="password"' not in local.get('/', base_url=BASE).get_data(as_text=True)
+    response = page(local)   # the explicit /connect form keeps its one-use guard
     assert 'type="password"' in response.get_data(as_text=True)
     cookie = response.headers["Set-Cookie"]
     assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
@@ -650,6 +652,7 @@ def test_setup_opens_the_home_and_the_box_is_at_connect(local_mode, monkeypatch,
     root = tmp_path / "setup-root"
     root.mkdir()
     (root / setup.PORT_FILE).write_text("5555\n")
+    (root / 'config.toml').write_text('[place]\ntimezone="UTC"\n')  # existing homes keep their dashboard
     for step in ("find_home", "start_app", "start_at_login", "live"):
         monkeypatch.setattr(setup, step, lambda *a, **k: 0)
     monkeypatch.setattr(setup, "known_serials", lambda root: ["aabbccddeeff"])
@@ -669,6 +672,8 @@ def test_a_saved_token_closes_the_box_before_the_app_notices(local_mode):
     assert 'type="password"' not in page(local_mode).get_data(as_text=True)
     assert submit(local_mode, value).status_code == 303
     assert server.env_path.read_text() == "AIRGRADIENT_TOKEN=typed-in-a-terminal\n"
+    pending=local_mode.post('/api/token',base_url=BASE,json={},headers={'Origin':BASE}).get_json()
+    assert pending['token']['configured'] and pending['token']['pending_load']
 
 
 # Guards that stay after the private code was removed (23 Nov; it had answered the review of babb53b, 22 Nov): proxies and
@@ -781,6 +786,8 @@ def later(local, monkeypatch, tmp_path):
         monkeypatch.delenv("CONFIG_TOML", raising=False)
         monkeypatch.setenv("CONFIG_FILE", str(path))
         server.use_config(load_config())
+        monkeypatch.setattr(server, 'ONBOARDING_PATH', path)
+        monkeypatch.setattr(server, 'ONBOARDING_TARGET', path.resolve())
         monkeypatch.setattr(server, "MODE", mode)
         monkeypatch.setattr(server, "POLLER", None)
         monkeypatch.setattr(server, "STORE", None)
@@ -866,7 +873,7 @@ def test_a_monitor_the_account_does_not_have_is_not_kept_as_the_homes(later, mon
     assert server.POLLER.latest("indoor") is None   # the neighbour's reading is no longer the home's
     # no indoor monitor in the account: the one found stays read on the Wi-Fi, without the other monitor's id
     assert sources.match_account(server.load_config({"CONFIG_TOML": HOME_TOML.replace(
-        'indoor_serial = "aabbccddeeff"\n', 'indoor_serial = "aabbccddeeff"\nindoor_id = 7009\n')}), [balcony]) == {
+        'indoor_serial = "aabbccddeeff"\n', 'indoor_serial = "aabbccddeeff"\nindoor_id = 7009\n')}), [balcony]).updates == {
         "indoor": {"indoor_id": None}, "outdoor": {"outdoor_id": 7002, "outdoor": "Balcony"}}
 
 
@@ -919,7 +926,8 @@ def test_nothing_found_then_token_shows_cloud_rows(later, account, place):
     assert submit(client, token=fake.TEST_TOKEN).status_code == 303
     assert server.MODE == "live" and server.POLLER is None and server.STORE is None
     text = path.read_text(encoding="utf-8")
-    assert 'indoor = "Bedroom"\nindoor_id = 7001\n' in text and text.endswith("[profiles]\nrunner = false\n" + ('\n[sources]\noutdoor_from = "area"\n' if account else ""))
+    source = 'model' if account and 'lat =' in place else 'area'
+    assert 'indoor = "Bedroom"\nindoor_id = 7001\n' in text and text.endswith("[profiles]\nrunner = false\n" + (f'\n[sources]\noutdoor_from = "{source}"\n' if account else ""))
     if account:
         return   # its outdoor source reads the public map: not this test's
     assert 'outdoor = "Balcony"\noutdoor_id = 7002\n' in text

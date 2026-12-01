@@ -9,6 +9,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -257,8 +258,27 @@ def account_monitors(rows):
             for row in rows]
 
 
+def account_candidates(rows):
+    """Account selection recovery: public names, real ids and kinds, without serials or locations."""
+    return [{'id': row['locationId'], 'name': publicmap.plain_text(row.get('locationName') or '') or 'Unnamed monitor',
+             'kind': monitor_kind(row)} for row in rows if isinstance(row, dict) and _cloud_id(row)]
+
+
+def remember_account(rows):
+    """Reuse successful token validation as the first current-reading cache entry."""
+    with _cache_lock:
+        _cache['ag:current'] = (time.time(), rows)
+
+
 class MonitorChoice(ValueError):
     """Today's rule can't pick the account's monitor for a kind by itself; the message says what to choose."""
+
+
+@dataclass(frozen=True)
+class AccountMatch:
+    updates: dict
+    problem: str | None = None
+    replaced: tuple[str, ...] = ()
 
 
 # AirGradient model names starting "P-" are portable (the AirGradient Go, P-1PSG): a monitor that moves with its owner
@@ -352,13 +372,14 @@ def match_account(cfg, rows):
             strangers.append(kind)
     used = {kv[f"{kind}_id"] for kind, kv in out.items()}
     missing = tuple(k for k in config.MONITOR_KINDS if getattr(place, k + "_serial") is None or k in strangers)
-    chosen = {}
+    chosen, problem = {}, None
     if missing:
         try:
             chosen = choose_monitors([r for r in rows if r["locationId"] not in used], kinds=missing,
                                      **{f"{k}_id": None if k in strangers else getattr(place, k + "_id") for k in missing})
-        except MonitorChoice:
+        except MonitorChoice as error:
             chosen = {}
+            problem = str(error)
         out.update({kind: keys(kind, row) for kind, row in chosen.items()})
     for kind in strangers:
         if kind in chosen:
@@ -367,9 +388,11 @@ def match_account(cfg, rows):
                         "is read instead", kind, kind)
         else:
             out[kind] = {f"{kind}_id": None}
+            if not problem:
+                problem = f'The {kind} monitor found on Wi-Fi is not in this account. Local readings continue without its account history.'
             log.warning("the %s monitor found on the Wi-Fi isn't in this AirGradient account: it stays read on the "
                         "Wi-Fi, without the account's history", kind)
-    return out
+    return AccountMatch(out, problem, tuple(kind for kind in strangers if kind in chosen))
 
 
 def monitor_kind(row):
@@ -685,14 +708,14 @@ def haversine_km(lat1, lon1, lat2, lon2):
     return R * 2 * math.asin(math.sqrt(a))
 
 
-def place_rows(rows):
+def _place_rows(rows, cfg):
     """A home with one monitor gets only that monitor's rows: the token may see others (a second monitor, an old one),
     and an indoor-only home's outdoor PM2.5 is its source. Explicit ids choose among account monitors.
     The demo and no config: as they came.
     A copy: the cache keeps its list."""
-    if not isinstance(rows, list) or runtime.CFG is None or runtime.CFG.demo or runtime.CFG.place is None:
+    if not isinstance(rows, list) or cfg is None or cfg.demo or cfg.place is None:
         return rows
-    place = runtime.CFG.place
+    place = cfg.place
     selected = {kind: getattr(place, kind + "_id") for kind in ("indoor", "outdoor") if getattr(place, kind) is not None}
     out = []
     for row in rows:
@@ -711,6 +734,10 @@ def place_rows(rows):
             row = {**row, "locationType": kind}
         out.append(row)
     return out
+
+
+def place_rows(rows):
+    return _place_rows(rows, runtime.CFG)
 
 
 def _iso(ts):
@@ -789,6 +816,12 @@ def current_rows(force=False):
 
 FILL_DAYS = 7   # d: how far back the cloud fills the home's own history (the cloud's own limit for the chart)
 _filling = set()   # serials with a fill running: one fill per monitor at a time
+_fill_status = {}  # (serial, cloud id) → local outcome only, without raw upstream errors
+
+
+def fill_status(serial, location_id):
+    with _filling_lock:
+        return dict(_fill_status.get((serial, location_id), {'state':'not_started'}))
 _filling_lock = threading.Lock()
 _asked_until = {}   # (serial, cloud id) -> the end of the last range the cloud answered for, in this process
 
@@ -798,6 +831,7 @@ def _fill_one(store, mon):
     gap stored. Nothing to ask when there is no gap. After the first answer, a fill asks only from where the last one
     ended (less GAP, for rows the cloud got late or was still averaging): a gap the cloud had nothing for isn't asked again, so a monitor
     that drops off the Wi-Fi now and then costs a call over its new gap, not the whole week each time."""
+    outcome = {'state':'done', 'added':0}
     try:
         now = datetime.now(timezone.utc)
         gaps = store.gaps(mon.serial, now - timedelta(days=FILL_DAYS), now)
@@ -809,12 +843,15 @@ def _fill_one(store, mon):
             return
         rows = _past(mon.location_id, gaps[0][0], gaps[-1][1], keep=None)   # every field: the store keeps what it keeps
         added = store.fill(mon.serial, rows, gaps)
+        outcome['added'] = added
         _asked_until[(mon.serial, mon.location_id)] = gaps[-1][1]   # only once stored: a failed write asks the range again
         log.info("history fill: %d gap(s), %d row(s) added", len(gaps), added)
     except Exception as error:   # the cloud being down must not hurt reads; the next trigger tries again
+        outcome = {'state':'failed'}
         log.warning("history fill failed (%s)", type(error).__name__)
     finally:
         with _filling_lock:
+            _fill_status[(mon.serial, mon.location_id)] = outcome
             _filling.discard(mon.serial)
 
 
@@ -831,6 +868,7 @@ def start_fill(reason):
             if mon.serial in _filling:
                 continue
             _filling.add(mon.serial)
+            _fill_status[(mon.serial, mon.location_id)] = {'state':'running'}
         log.info("history fill (%s): %s", reason, mon.kind)
         _REFRESH_POOL.submit(_fill_one, store, mon)
 
@@ -875,6 +913,8 @@ def monitor_states():
 def _last_row(poller, mon):
     """A monitor's last reading: the poller's, or after a restart the history store's (rebuilt to the poller's shape)."""
     row = poller.latest(mon.kind)
+    if row and row.get('serialno') and str(row['serialno']).lower() != mon.serial:
+        row = None
     store = getattr(runtime, "STORE", None)
     if row is None and store is not None:
         last = store.last(mon.serial)
@@ -882,6 +922,58 @@ def _last_row(poller, mon):
             row = {**last, "serialno": mon.serial, "locationId": mon.location_id, "locationName": mon.name,
                    "locationType": mon.kind, "via": "local"}
     return row
+
+
+def _selected_home_rows(cfg, poller, cloud):
+    """The existing local → cloud → stored read order, without fetching or discovering."""
+    mons = {m.kind: m for m in config.monitors(cfg)} if poller is not None and cfg else {}
+    if not mons:
+        return [{**row, 'via':'cloud'} for row in _place_rows(cloud, cfg) if isinstance(row, dict)], {}
+    wanted = [kind for kind in config.MONITOR_KINDS if getattr(cfg.place, kind) is not None or kind in mons]
+    local = {kind for kind in mons if poller.state(kind) == 'local'}
+    via_by_kind = {}
+    by_type = {r.get("locationType"): r for r in _place_rows(cloud, cfg) if isinstance(r, dict)}
+    value = []
+    for kind in wanted:
+        row, via = None, "stale"
+        if kind in local:
+            row, via = poller.latest(kind), "local"
+            if row and row.get('serialno') and str(row['serialno']).lower() != mons[kind].serial:
+                row = None
+        if row is None and kind in mons:
+            serial = mons[kind].serial
+            row = next((r for r in cloud if isinstance(r, dict) and str(r.get("serialno", "")).lower() == serial), None)
+            if row is None and str((by_type.get(kind) or {}).get("serialno") or "").lower() in ("", serial):
+                row = by_type.get(kind)   # the configured id's row, unless it says it's another monitor
+            via = "cloud"
+        elif row is None:
+            row, via = by_type.get(kind), "cloud"
+        if row is not None and via == "cloud":
+            row = {**row, "via": "cloud", "locationType": kind}
+        if row is None and kind in mons:
+            row, via = _last_row(poller, mons[kind]), "stale"
+            if row is not None:
+                row = {**row, "stale": True}
+                if localnet.environment_blocker() == "container" and not _has_token():
+                    row["fix"] = "home_server"   # the address was written at --home-server: only running it again can change it
+        if row is not None:
+            value.append(row)
+            via_by_kind[kind] = via
+        else:
+            via_by_kind[kind] = "stale"
+    return value, via_by_kind
+
+
+def account_snapshot():
+    """Last account answer already in the shared cache. Never an upstream request."""
+    with _cache_lock:
+        rows = _cache.get('ag:current', (0, []))[1]
+    return rows if isinstance(rows, list) else []
+
+
+def monitor_snapshot(cfg):
+    rows, _ = _selected_home_rows(cfg, getattr(runtime, 'POLLER', None), account_snapshot())
+    return rows
 
 
 def home_rows(force=False):
@@ -908,33 +1000,8 @@ def home_rows(force=False):
                 cloud = raw if isinstance(raw, list) else []
             except RuntimeError as e:
                 error = e
-        by_type = {r.get("locationType"): r for r in place_rows(cloud) if isinstance(r, dict)}
-        value = []
-        for kind in wanted:
-            row, via = None, "stale"
-            if kind in local:
-                row, via = poller.latest(kind), "local"
-            if row is None and kind in mons:
-                serial = mons[kind].serial
-                row = next((r for r in cloud if isinstance(r, dict) and str(r.get("serialno", "")).lower() == serial), None)
-                if row is None and str((by_type.get(kind) or {}).get("serialno") or "").lower() in ("", serial):
-                    row = by_type.get(kind)   # the configured id's row, unless it says it's another monitor
-                via = "cloud"
-            elif row is None:
-                row, via = by_type.get(kind), "cloud"
-            if row is not None and via == "cloud":
-                row = {**row, "via": "cloud", "locationType": kind}
-            if row is None and kind in mons:
-                row, via = _last_row(poller, mons[kind]), "stale"
-                if row is not None:
-                    row = {**row, "stale": True}
-                    if localnet.environment_blocker() == "container" and not _has_token():
-                        row["fix"] = "home_server"   # the address was written at --home-server: only running it again can change it
-            if row is not None:
-                value.append(row)
-                _MONITOR_VIA[kind] = via
-            else:
-                _MONITOR_VIA[kind] = "stale"
+        value, via_by_kind = _selected_home_rows(runtime.CFG, poller, cloud)
+        _MONITOR_VIA.update(via_by_kind)
         if error is not None and not value:
             raise error
     src = outdoor_source(with_history=False) if isinstance(value, list) else None

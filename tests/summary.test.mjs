@@ -21,6 +21,20 @@ test('when passed is dropped', () => {
   assert.equal(staleWhen({ text: 'x', when: null }, new Date()), null);
 });
 
+test('server expiry snapshots advance one canonical read and cannot resurrect earlier airing on redraw', () => {
+  const initial={valid_until:'2026-11-29T18:00:01Z',items:[{id:'indoor_temp',why:'Air to cool'}],profiles:[]};
+  const current={valid_until:'2026-11-29T18:10:00Z',items:[{id:'indoor_temp',why:'Outdoor reading is no longer current'}],profiles:[]};
+  const read={summary:initial,status:'warn',summary_updates:[{at:'2026-11-29T18:00:01Z',summary:current,status:'warn'}]};
+  const {advanceRead}=require('../static/summary.js');
+  advanceRead(read,new Date('2026-11-29T18:00:02Z'));
+  assert.equal(read.summary,current);assert.equal(read.status,'warn');assert.equal(read.summary_updates.length,0);
+  advanceRead(read,new Date('2026-11-29T18:00:03Z'));
+  assert.equal(read.summary,current);
+  advanceRead(read,new Date('2026-11-29T18:10:01Z'));
+  assert.equal(read.summary.expired,true);assert.equal(read.summary.all_clear,false);assert.equal(read.status,'muted');
+  assert.deepEqual(read.summary.items,[]);
+});
+
 test('lerp outside range is null', () => {
   assert.equal(lerp([[1, 10], [2, 20]], 3), null);
   assert.equal(lerp([[1, 10], [2, 20]], 1.5), 15);

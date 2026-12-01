@@ -348,6 +348,7 @@ def reconcile_windows(items, inside):
     owner = next(
         (item for item in airing if item["id"] == "co2"), airing[0] if airing else None
     )
+    owner_has_airing_text = bool(owner and owner.get('airing'))
     for item in items:
         if item.get("airing") and item is owner:
             item["why"] += " " + item.get("airing_text", "")
@@ -365,10 +366,10 @@ def reconcile_windows(items, inside):
                 " Do not stay in a room that cannot be cooled; use a cooler indoor place with cleaner air."
             )
     if owner and state == "cold":
-        owner["action"]["text"] = "Air briefly, then close the window and warm the room"
-        owner["why"] += (
-            " Keep any airing brief, close the window and warm the room afterwards."
-        )
+        if owner['id'] != 'indoor_pm':
+            owner["action"]["text"] = "Air briefly, then close the window and warm the room"
+        if not owner_has_airing_text:
+            owner["why"] += " Keep any airing brief, close the window and warm the room afterwards."
 
 
 def road_facts(rows):

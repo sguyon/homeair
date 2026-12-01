@@ -25,18 +25,7 @@
 <p>Home Air uses it to read your monitors through AirGradient's Cloud API.</p>
 {% if entry %}
 <ol>
-  <li><a href="https://app.airgradient.com/settings/place?tab=4" target="_blank" rel="noopener noreferrer">Open AirGradient settings<span class="visually-hidden"> (opens in a new tab)</span></a>
-    <p><b>Connectivity → API access</b>: turn it on, then copy the token.</p>
-    <p class="token-hint">Landed on AirGradient's dashboard after signing in? Press the button again.</p>
-    <details class="token-help"><summary>Show me where</summary>
-      <figure><figcaption class="token-help-label">Picture of AirGradient's settings page</figcaption>
-        <button type="button" class="token-help-zoom" aria-haspopup="dialog" title="See it larger"><img src="/static/airgradient-api-access.png" width="1200" height="756" alt="AirGradient's settings page, marked: 1 General Settings in the left menu, 2 the Connectivity tab, 3 the API Access row with its Enabled switch and the token's copy button."><span>See it larger</span></button>
-        <ol class="token-help-steps"><li>General Settings, in the left menu</li><li>The Connectivity tab</li><li>API Access: turn it on, then press the copy button (not "Renew API token")</li></ol></figure>
-    </details>
-    <dialog class="token-help-big" aria-label="Picture of AirGradient's settings page">
-      <div class="token-help-big-top"><span>Picture of AirGradient's settings page</span><button type="button" class="token-help-close">Close</button></div>
-      <img src="/static/airgradient-api-access.png" width="1200" height="756" alt="">
-    </dialog></li>
+  <li>{% include "token_instructions.html" %}</li>
   <li><form method="post" action="/api/token" autocomplete="off">
     <input type="hidden" name="setup_nonce" value="{{ nonce }}">
     <label for="airgradient-token">Paste the token</label>

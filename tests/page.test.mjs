@@ -2176,7 +2176,7 @@ test('the page starts in the home\'s unit (APP.temp_unit, °F for a US home); a 
 test('switching °C/°F redraws the summary card too, so its chart follows the weather line', () => {
   const app = readFileSync(new URL('static/app.js', root), 'utf8');
   const at = app.indexOf('function setTempUnit'), set = app.slice(at, app.indexOf('\n}\n', at));
-  assert.match(set, /if \(state\.read && state\.read\.summary\) SummaryCard\.renderSummary\(\$\('summary'\), state\.read\.summary, appNow\(\), SUMMARY_OPTS\(\)\);/);
+  assert.match(set, /if \(state\.read && state\.read\.summary\) \{ armSummaryExpiry\(state\.read\); SummaryCard\.renderSummary\(\$\('summary'\), state\.read\.summary, appNow\(\), SUMMARY_OPTS\(\)\); \}/);
 });
 
 // The Connected card waits for the home (rehearsals, 13 Nov 2026: after setup restarted the app, the tab still showed the

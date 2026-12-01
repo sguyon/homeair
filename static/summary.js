@@ -30,6 +30,19 @@
   const summaryCurrent = (summary, app, now) => !!summary?.valid_until && Date.parse(summary.valid_until) > +now &&
     sameFields(summary.settings?.profiles, app.profiles) && sameFields(summary.settings?.limits, app.limits) &&
     (summary.settings?.stove || null) === (app.stove || null);
+  function advanceRead(read, now) {
+    if (!read?.summary) return read;
+    const updates = Array.isArray(read.summary_updates) ? read.summary_updates : [];
+    while (updates.length && Date.parse(updates[0].at) <= +now) {
+      const { at, ...current } = updates.shift(); Object.assign(read, current);
+    }
+    if (read.summary.empty_home || read.summary.expired || !(Date.parse(read.summary.valid_until) <= +now)) return read;
+    read.summary = { ...read.summary, items:[], all_clear:false, expired:true,
+      profiles:(read.summary.profiles || []).map(person => ({ ...person, ok:null, state:'No current reading', why:'Refresh to check the current air.' })) };
+    read.status = 'muted'; read.why = 'Readings need a refresh.'; read.also = [];
+    read.profiles = (read.profiles || []).map(person => ({ ...person, tone:'muted', action:'No current reading', why:'Refresh to check the current air.' }));
+    return read;
+  }
   const tipSide = (px, width, tipWidth) => px + 16 + tipWidth > width ? 'left' : 'right';
   // The page's clock. The demo (window.APP.now) runs from its story moment, advancing as the tab stays open; a real home
   // runs on the real clock. For what the page shows; timers and cache stamps keep Date.now().
@@ -90,7 +103,7 @@
   const kickHtml = (label, profiles, showLabel = true) =>
     `<div class="sx-kick">${showLabel ? `<span>${esc(label)}</span>` : '<span></span>'}${profilesHeadHtml(profiles)}</div>`;
 
-  const api = { tempText, appNow, readingsNow, pmPastSvg, kickHtml, hoursOf, lerp, shareOfLimit, fmtClock, staleWhen, summaryCurrent, tipSide, hourLabel, profilesHeadHtml, itemProfileHtml, fitLabel, rhLabelY, peakAhead, rewire };
+  const api = { tempText, appNow, readingsNow, pmPastSvg, kickHtml, hoursOf, lerp, shareOfLimit, fmtClock, staleWhen, summaryCurrent, advanceRead, tipSide, hourLabel, profilesHeadHtml, itemProfileHtml, fitLabel, rhLabelY, peakAhead, rewire };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ── drawing ──
@@ -294,6 +307,8 @@
     if (s.items && s.items.length) {
       html += `<div class="sx-items n${s.items.length}">${s.items.map(it => itemHtml(it, now, s.profiles)).join('')}</div>`;
       if (s.also) html += `<div class="sx-also">${esc(s.also)}</div>`;
+    } else if (s.empty_home) {
+      html += '<div class="sx-clear"><div class="sx-big">No monitor readings yet</div><div class="sx-sub">Connect your monitors in Your home → Monitors.</div></div>';
     } else if (s.expired) {
       html += '<div class="sx-clear"><div class="sx-big">Readings need refresh</div><div class="sx-sub">Refresh to check the current air.</div></div>';
     } else if (s.incomplete?.length) {

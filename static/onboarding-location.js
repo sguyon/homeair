@@ -11,12 +11,16 @@
   const center = () => [state.place.lon, state.place.lat];
   const writable = () => state.capabilities.edit && !S.conflict;
   const error = message => { $('location-error').textContent = message || ''; $('location-error').hidden = !message; };
+  function searchStatus(message = '', visible = false) {
+    const node = $('location-search-status'); node.textContent = message; node.classList.toggle('vh', !visible);
+  }
 
   function closeOptions() {
     options.hidden = true; field.setAttribute('aria-expanded', 'false'); field.removeAttribute('aria-activedescendant'); active = -1;
   }
   function abandonSearch() {
     clearTimeout(debounce); pendingText = null; searchVersion++; closeOptions();
+    choices = []; options.replaceChildren(); searchStatus();
   }
   function setBusy(value) {
     busy = value;
@@ -36,7 +40,7 @@
     const choice = choices[index]; if (!choice) return;
     selected = choice; field.value = choice.label; dirty = true;
     abandonSearch(); error(''); updateNext();
-    $('location-search-status').textContent = 'Place selected. Choose Find to save the location.';
+    searchStatus('Place selected. Choose Find to save the location.');
   }
   function showOptions(results, version, query) {
     if (version !== searchVersion || S.step !== 'location' || document.activeElement !== field || field.value !== query || busy) return;
@@ -46,7 +50,7 @@
       item.addEventListener('pointerdown', event => { event.preventDefault(); choose(index); }); options.append(item);
     });
     options.hidden = !results.length; field.setAttribute('aria-expanded', String(!!results.length));
-    $('location-search-status').textContent = results.length ? results.length + ' place suggestions. Use the arrow keys to choose.' : 'No place suggestions. Add the city or choose a nearby landmark.';
+    searchStatus(results.length ? results.length + ' place suggestions. Use the arrow keys to choose.' : 'No place suggestions. Add the city or choose a nearby landmark.', !results.length);
   }
   async function pumpSearch() {
     if (requestPromise || !pendingText) return;
@@ -60,7 +64,8 @@
     try { showOptions(await requestPromise, job.version, job.query); }
     catch (_) {
       if (job.version === searchVersion && S.step === 'location' && document.activeElement === field) {
-        closeOptions(); $('location-search-status').textContent = 'Suggestions are unavailable. You can try Find or refine the place.';
+        closeOptions(); choices = []; options.replaceChildren();
+        searchStatus('Place suggestions are unavailable. Try searching again shortly.', true);
       }
     } finally {
       // Space from completion: server arrival can be later than the browser's send timestamp.
@@ -69,7 +74,7 @@
   }
   function typed() {
     if (reveal) finishReveal();
-    selected = null; dirty = field.value !== savedLabel; searchVersion++; closeOptions(); error(''); updateNext();
+    selected = null; dirty = field.value !== savedLabel; searchVersion++; closeOptions(); searchStatus(); error(''); updateNext();
     clearTimeout(debounce); pendingText = null;
     const query = field.value.trim();
     if (query.length < timing.min_chars || !writable() || busy) return;
@@ -99,9 +104,10 @@
       const wait = timing.interval_ms - (performance.now() - lastRequest);
       if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
       const answer = await S.post('location', { ...values, ...(selectedBeforeSave && !values.coordinates ? { suggestion_id: selectedBeforeSave.id, query: selectedBeforeSave.label } : {}) });
+      S.pendingSave = null;
       savedLabel = [state.place.name, state.place.region].filter((value, index, all) => value && all.indexOf(value) === index).join(', ');
       field.value = savedLabel; dirty = false; selected = null;
-      if (S.returnTo) { S.afterSave('profiles'); return; }
+      if (S.returnTo) { await S.afterSave('profiles'); return; }
       context = null; updateMap(); await startReveal();
       return answer;
     })();
@@ -238,11 +244,16 @@
     },
     enter(next) {
       if (next !== 'location') return;
+      if (state._point_needs_reload && state.capabilities.edit) {
+        const query = new URLSearchParams({ step: 'location' }); if (S.returnTo) query.set('return', S.returnTo);
+        location.assign('/setup?' + query); return;
+      }
       updateMap(); if (located()) { finishReveal(); loadContext(); } else updateNext();
     },
     leave() {
       viewVersion++; if (!field) return;
       abandonSearch(); if (reveal) { clearTimeout(reveal.timer); reveal = null; NBMAP.stop(); }
+      field.value = savedLabel; selected = null; dirty = false; error(''); updateNext();
       document.body.dataset.revealing = 'false';
     }
   };

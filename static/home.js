@@ -1,6 +1,23 @@
 // Home Air: the home's profiles and road in words, and compass bearings. app.js, sky.js and map.js use these; the home itself
 // comes from the server as window.APP (config.public_view). Twin of config.bearing_in in Python: change both together.
 (function (root) {
+  // Shared monitor display scales; household action thresholds still come from APP.limits.
+  const MONITOR_PM_MAX = 55, MONITOR_CO2_MAX = 2000;
+  const CO2_EXCELLENT = 600, CO2_FAIR = 1000, CO2_POOR = 1500;
+  const monitorPmText = value => {
+    if (value == null || !Number.isFinite(value)) return '—';
+    const rounded = Math.round(value * 10) / 10;
+    return Math.abs(rounded) >= 10 ? String(Math.round(value)) : rounded.toFixed(1);
+  };
+  const monitorBarPercent = (key, value) => Math.max(0, Math.min(100, value / (key === 'co2' ? MONITOR_CO2_MAX : MONITOR_PM_MAX) * 100));
+  function monitorCo2Level(value, limits) {
+    if (value == null || !Number.isFinite(value)) return { word: '', tone: 'muted' };
+    if (value <= CO2_EXCELLENT) return { word: 'Excellent', tone: 'good' };
+    if (value <= limits.co2) return { word: 'Good', tone: 'good' };
+    if (value <= CO2_FAIR) return { word: 'Fair — open a window soon', tone: 'warn' };
+    if (value <= CO2_POOR) return { word: 'Poor — ventilate', tone: 'warn' };
+    return { word: 'Bad — ventilate now', tone: 'bad' };
+  }
   const COUNT_ROUND = 1000; // vehicles/day: show traffic counts to the nearest thousand.
   // True if a compass bearing lies in the arc [lo, hi]; lo > hi means the arc crosses north.
   function bearingIn(deg, [lo, hi]) {
@@ -644,7 +661,7 @@
   const plumeKind = r => r.reaching ? 'reach' : r.light_wind ? 'near' : r.far_toward ? 'far' : r.toward_home ? null : 'away';
   const windKey = wind => wind ? `Wind from the ${point(wind.from)} · ${Math.round(wind.kmh)} km/h` : '';
 
-  const api = { roadsFollowedText, roadsWhenText, aroundLine, aroundStatus, refreshDue, recheckDue, singleFlight, recheckTimer, FETCH_TIMEOUT_MS, REFRESH_TIMEOUT_MS, RECHECK_MS, REFRESH_STALE_MS, readingsState, nbCountText, MAP_PAGE, NB_USED, NO_OUT_YET, pickEntries, rowOff, nbSplit, sourceLine, sourceStatus, histUrl, estimateNow, estimateNote, profileOff, ghostWords, pmOver, pmLevel, pollenHigh, skyConditions, skyLeader, previewConditions, creditHtml, freshness, monitorPill, monitorsLive, monitorRow, safeUrl, monitorCredit, noHistoryHTML, selfWords, nbPm, nbYou, nbLead, nbMoreText, nbRowHTML, nbDetailHTML, lastReadingText, pollenSeasonHTML, sourceOff, sourcesOn, sourcesLabel, smokeText, smokeMapText, pollenBarsTitle, profilesFor, bearingIn, compassIn, compassAway, hourRange, cap, roadClockText, roadWindText, roadWhyText, roadLabel, clockAt, roadsHeadline, roadLine, roadKeyNames, windKey, plumeKind };
+  const api = { MONITOR_PM_MAX, monitorPmText, monitorBarPercent, monitorCo2Level, roadsFollowedText, roadsWhenText, aroundLine, aroundStatus, refreshDue, recheckDue, singleFlight, recheckTimer, FETCH_TIMEOUT_MS, REFRESH_TIMEOUT_MS, RECHECK_MS, REFRESH_STALE_MS, readingsState, nbCountText, MAP_PAGE, NB_USED, NO_OUT_YET, pickEntries, rowOff, nbSplit, sourceLine, sourceStatus, histUrl, estimateNow, estimateNote, profileOff, ghostWords, pmOver, pmLevel, pollenHigh, skyConditions, skyLeader, previewConditions, creditHtml, freshness, monitorPill, monitorsLive, monitorRow, safeUrl, monitorCredit, noHistoryHTML, selfWords, nbPm, nbYou, nbLead, nbMoreText, nbRowHTML, nbDetailHTML, lastReadingText, pollenSeasonHTML, sourceOff, sourcesOn, sourcesLabel, smokeText, smokeMapText, pollenBarsTitle, profilesFor, bearingIn, compassIn, compassAway, hourRange, cap, roadClockText, roadWindText, roadWhyText, roadLabel, clockAt, roadsHeadline, roadLine, roadKeyNames, windKey, plumeKind };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
   Object.assign(root, api);
 })(typeof window !== 'undefined' ? window : globalThis);

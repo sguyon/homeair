@@ -2,8 +2,9 @@
 
 import math
 import profile_rules
+import indoor_rules
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import road_timing
 import sources
@@ -14,6 +15,7 @@ from config import bearing_in
 
 # the ones the read's outdoor_source and the summary's PM2.5 sentences use
 SUMMARY_SOURCE_FACTS = ("kind", "name", "distance_km", "area_count", "fallback")
+EXPIRY_RESOLUTION = timedelta(milliseconds=1)  # browser Date precision, after the inclusive reading cutoff
 # ── Air summary (the new page) ──────────────────────────────────────────
 # Rules decide every verdict and every sentence.
 
@@ -386,6 +388,54 @@ def safe_summary(inputs):
         return None
 
 
+def summary_fields(card):
+    """Legacy read fields project the same canonical card, including browser expiry updates."""
+    card = card or {}
+    items, missing = card.get('items') or [], card.get('incomplete') or []
+    return {
+        'status':'warn' if items else 'muted' if missing or card.get('expired') else 'good',
+        'why':items[0]['why'] if items else 'No current reading for: ' + ', '.join(missing) + '.' if missing else
+              'Readings need a refresh.' if card.get('expired') else 'Every reading is inside its limit.',
+        'also':[{'text':item['action']['text'],'why':item['why'],'tone':'warn'} for item in items[1:]],
+        'profiles':[{'id':person['id'],'name':person['name'],
+                     'metric':{'toddler':'co2','sinus':'humidity','over65':'temperature'}.get(person['id'],'pm'),
+                     'tone':'muted' if person['ok'] is None else 'good' if person['ok'] else 'warn',
+                     'action':person['state'],'why':person['why']} for person in card.get('profiles') or []],
+        'limits':card.get('limits') or {},
+    }
+
+
+def summary_expiry_updates(inputs, card):
+    """At most two pure rule projections from this read; no fetch or client rule engine.
+
+    When one observation expires, the other still supports its own warnings. The browser
+    applies these snapshots in order, then marks the final view stale.
+    """
+    now = inputs['now']
+    rows = {kind:inputs.get(kind + '_observation') for kind in ('indoor','outdoor')}
+    deadlines = sorted({datetime.fromisoformat(row['at'].replace('Z','+00:00')) + indoor_rules.RULE_READING_MAX_AGE
+                        for row in rows.values() if indoor_rules.fresh(row, now)})
+    updates = []
+    for deadline in deadlines:
+        at = deadline + EXPIRY_RESOLUTION
+        next_inputs = {**inputs, 'now':at, 'r':dict(inputs['r'])}
+        remaining = False
+        for kind, keys in (('indoor',('co2','rh','t_in')), ('outdoor',('pm_now','rh_out','t_out'))):
+            if indoor_rules.fresh(rows[kind], at):
+                remaining = True
+            else:
+                next_inputs[kind + '_observation'] = None
+                next_inputs['r'].update(dict.fromkeys(keys))
+        next_card = safe_summary(next_inputs)
+        if next_card is None:
+            continue
+        next_card['clock'] = card['clock']  # still the same source read
+        if not remaining:
+            next_card.update(items=[], all_clear=False, expired=True)
+        updates.append({'at':deadline.isoformat(), 'summary':next_card, **summary_fields(next_card)})
+    return updates
+
+
 def build_air_read(payload):
     now = sources.local_now()
     if not indoor_monitor():   # an outdoor-only home: nothing the page posts for an indoor monitor counts
@@ -427,15 +477,9 @@ def build_air_read(payload):
     summary_in = summary_inputs(payload, co2, rh, rh_out, t_in, t_out, pm_out, pts_in, pts_out, now, source)
     result["summary"] = safe_summary(summary_in)
     card = result['summary'] or {}
-    items = card.get('items') or []
-    missing = card.get('incomplete') or []
-    result['status'] = 'warn' if items else 'muted' if missing else 'good'
-    result['why'] = items[0]['why'] if items else 'No current reading for: ' + ', '.join(missing) + '.' if missing else 'Every reading is inside its limit.'
-    result['also'] = [{'text': item['action']['text'], 'why': item['why'], 'tone': 'warn'} for item in items[1:]]
-    result['profiles'] = [{'id': person['id'], 'name': person['name'], 'metric': {'toddler': 'co2', 'sinus': 'humidity', 'over65': 'temperature'}.get(person['id'], 'pm'),
-                           'tone': 'muted' if person['ok'] is None else 'good' if person['ok'] else 'warn',
-                           'action': person['state'], 'why': person['why']} for person in card.get('profiles') or []]
-    result['limits'] = card.get('limits') or {}
+    result.update(summary_fields(card))
+    if payload.get('expiry_updates') is True and card:
+        result['summary_updates'] = summary_expiry_updates(summary_in, card)
 
     result["inputs"] = source_inputs(weather, pollen, source)
     if source is not None:   # the facts the explanations name the source with (phrases.py and the page word them)

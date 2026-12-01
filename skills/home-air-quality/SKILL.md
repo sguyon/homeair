@@ -1,6 +1,6 @@
 ---
 name: home-air-quality
-description: Home Air: the air quality in your home, from the user's own AirGradient monitors and outdoor data (weather, pollen, smoke, traffic), with what to do and when: open or close the windows, air a room, run a purifier or a dehumidifier. Use when the user asks about the air in their own home, or wants to change their Home Air settings. Questions it answers: is the air OK inside, should I open the window, is the CO2 too high, is it too damp or too dry, is there smoke outside, can I go for a run, how was the air last night or this week. Changes it covers: who lives here ("my dad has asthma", "I started running", a toddler), a stricter or looser CO2, PM2.5 or humidity limit, a new dehumidifier, a new address, Fahrenheit or Celsius. Needs Home Air running for this home; changes need its folder on this computer. Not for the air in other places, weather forecasts, medical questions, or keys and tokens.
+description: Home Air: the air quality in your home, from the user's own AirGradient monitors and outdoor data (weather, pollen, smoke, traffic), with what to do and when: open or close the windows, air a room, run a dehumidifier or AC dry mode. Use when the user asks about the air in their own home, or wants to change their Home Air settings. Questions it answers: is the air OK inside, should I open the window, is the CO2 too high, is it too damp or too dry, is there smoke outside, can I go for a run, how was the air last night or this week. Changes it covers: who lives here ("my dad has asthma", "I started running", a toddler), a stricter or looser CO2, PM2.5 or humidity limit, a new dehumidifier, a new address, Fahrenheit or Celsius. Needs Home Air running for this home; changes need its folder on this computer. Not for the air in other places, weather forecasts, medical questions, or keys and tokens.
 license: MIT
 compatibility: Needs Python 3 (standard library only) and a running Home Air server for the home, at HOME_AIR_URL (default the port chosen during Home Air's setup, else http://localhost:5555). Reading is read-only. Changes edit only config.toml, with a backup, following the Home Air folder's AGENTS.md.
 metadata:
@@ -46,7 +46,7 @@ In `read`:
 
 - `read.actions`: the ranked things to do. Each has `action` (what), `when` (timing, in the home's clock), `value`, `vs_limit` and `why`. The first one matters most.
 - `read.all_clear: true`: nothing to do right now.
-- `read.profiles`: how the air suits each person type the home chose (toddler, sinus and allergy, runner), with a state and a why.
+- `read.profiles`: how the air suits the selected people (Kids, Asthma, Allergies, Over 65, Runner), with a state and a why.
 - `read.status`: `good`, `warn` or `bad`, the worst of the actions.
 - Units: PM2.5 in ug/m3, CO2 in ppm, humidity %, temperature in Celsius (convert if the user thinks in Fahrenheit; `home.temp_unit` is what the page shows).
 

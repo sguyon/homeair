@@ -12,16 +12,13 @@ def section(title):
     return setup_md().split(f"## {title}", 1)[1].split("\n## ", 1)[0]
 
 
-def test_the_first_look_asks_nothing_and_the_home_questions_follow_the_released_rules():
-    # The 14 Nov rehearsals lost turns on question boxes (buttons that sent no text, a box that picked one); the first
-    # look asks nothing, and the home's questions (23 Nov, restored) keep the released rules: the address as plain text,
-    # the profiles as a typed list where the box picks one.
+def test_the_first_look_asks_nothing_and_home_answers_stay_in_browser_setup():
     text = setup_md()
-    assert "Don't ask about the home before `./homeair setup` has run" in text.split("## 1. Get Home Air", 1)[0]
+    assert "do not ask those questions again in chat" in text.split("## 1. Get Home Air", 1)[0]
     assert "```bash\n./homeair setup\n```" in section("2. Run the setup command")
     home = section("4. Your home")
-    assert "the address and the profiles are always plain text" in home and "Codex's picks one" in home
-    assert "Type the numbers, like **1 3**. If none apply, type **none**." in home
+    assert 'The page has three optional steps' in home and 'never in chat' in home
+    assert '1475 Broadway, New York' in home and 'Times Square, New York' in home
     assert "Describe your home" not in text and "Connect AirGradient" not in text
 
 

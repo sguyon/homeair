@@ -41,7 +41,7 @@ def test_config_no_token_state(reloaded):
         r = c.get("/api/current")
         assert r.status_code == 200 and r.get_json() == {"state": "no_token"}
         page = c.get("/").get_data(as_text=True)
-    assert '"state": "no_token"' in page
+    assert '"state": "empty"' in page
 
 
 def test_live_page_has_no_state(reloaded):

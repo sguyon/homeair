@@ -102,7 +102,11 @@ def evaluate(cfg, indoor, outdoor, now, window_veto=None):
                 why += " Do not use the gas stove for heating."
         elif clean and cooler:
             why += " The measured outdoor air is cooler and within the particle limit."
-        elif window_veto or out_pm is not None and out_pm > limits["pm"]:
+        elif window_veto:
+            reason = {'rain':'Rain', 'traffic':'Nearby traffic exhaust', 'smoke':'Outdoor smoke',
+                      'pollen':'Pollen at your line', 'particles':'Outdoor particles above your line'}.get(window_veto, 'Outdoor conditions')
+            why += f" {reason} limits airing. Use cooling if available; otherwise use a cooler indoor place."
+        elif out_pm is not None and out_pm > limits["pm"]:
             why += " Reduce exposure to outdoor smoke, particles or pollen while cooling the room. Use cooling if available; otherwise use a cooler indoor place with cleaner air."
         else:
             why += " Use cooling if available; otherwise use a cooler indoor place. Current outdoor readings do not confirm that opening a window will help."

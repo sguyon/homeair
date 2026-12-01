@@ -122,6 +122,41 @@ def without_push_keys(path):
     return "".join(l + "\n" for l in path.read_text().splitlines() if not l.startswith("VAPID_"))
 
 
+def test_id_only_choice_edits_only_that_account_monitor(root, capsys, calls, monkeypatch):
+    text = '''# Keep this home
+[place]
+name="Test area"
+lat=40.75
+lon=-73.98
+timezone="America/New_York"
+indoor="Bedroom"
+indoor_id=7001
+indoor_serial="aabbccddeeff"
+outdoor="Garden"
+outdoor_id=7002
+[profiles]
+asthma=true
+[home]
+appliances=["dehumidifier"]
+stove="gas"
+[sources]
+outdoor_from="area"
+'''
+    path=root/'config.toml'; path.write_text(text)
+    progress=root/'onboarding-state.json'; progress.write_text('{"finished":true,"skipped":["location"]}')
+    monkeypatch.setattr(setup,'account_rows',lambda token:[dict(INDOOR),dict(OUTDOOR),{**INDOOR,'locationId':7003,'locationName':'Office','serialno':'112233445566'}])
+    code,out=run(root,capsys,'--indoor-id','7003')
+    assert code==0 and calls==['start_app','live']
+    changed=path.read_text(); cfg=home(root)
+    assert cfg.place.indoor_id==7003 and cfg.place.indoor_serial=='112233445566'
+    assert cfg.place.outdoor_id==7002 and cfg.place.outdoor=='Garden'
+    assert '# Keep this home' in changed and 'asthma=true' in changed and 'stove="gas"' in changed
+    assert cfg.place.lat==40.75 and progress.read_text()=='{"finished":true,"skipped":["location"]}'
+    before=changed
+    code,out=run(root,capsys,'--indoor-id','7999')
+    assert code and path.read_text()==before and '7001' in out and '--indoor-id' in out
+
+
 def test_default_command_prepares_editor_file(root, capsys, calls):
     code, out = run(root, capsys, env={})
     assert code == 0 and "API token" in out   # with nothing found, the token is the way in (on the page)
@@ -601,11 +636,11 @@ def test_status_on_an_empty_folder_names_the_first_command(root, capsys):
     assert "A first look" in out and "Your home" in out and "On a home server or a hosted server" in out and not (root / ".env").exists()
 
 
-def test_status_without_a_place_points_to_the_home_questions(root, capsys, monitors, calls):
+def test_status_without_a_place_points_to_the_saved_location_step(root, capsys, monitors, calls):
     # The first look done, the home's questions not: the way back is written out, never left to memory.
     run(root, capsys, env=monitors((IN_SERIAL, "I-9PSL", "3.7.1", None)))
     out = status(root, capsys, env={"HOME": str(root)})
-    assert "Address: not set" in out and "set up my home in Home Air" in out
+    assert "Address: not set" in out and '/setup?step=location' in out
     assert "On a hosted server, Home Air needs: the AirGradient API token and the address" in out
 
 
@@ -624,15 +659,6 @@ def test_status_reports_a_broken_config_in_plain_words(root, capsys):
     assert "config.toml" in out and "lat" in out and next_line(out) == setup.SETUP_CMD
 
 
-LAST_MESSAGE = ["**Home Air is running at http://localhost:5555**",
-                "`./homeair setup` opened the page in your browser.",
-                "Both monitors are read on your Wi-Fi:",
-                "- **Living room** (indoor): CO₂ is 650 ppm, under the 800 ppm limit.",
-                "- **Balcony** (outdoor): PM2.5 is 4 µg/m³, under the 15 µg/m³ limit.",
-                "Home Air is in your Mac's Login Items, so it starts again each time you turn on this Mac and sign in.",
-                "Next come 4 optional steps (about 4 min). To stop at any step and do the rest later, reply **skip**."]
-
-
 def doc(name):
     return (Path(__file__).resolve().parent.parent / name).read_text()
 
@@ -641,14 +667,12 @@ def section(text, title):
     return text.split(f"## {title}", 1)[1].split("\n## ", 1)[0]
 
 
-def test_setup_md_last_message_is_the_decided_text():
-    # where-it-runs spec, Decided 2 (Sacha's edits, 14 Nov): the address plain on its own line, no tab claim, no log, no
-    # start command
-    again = section(doc("SETUP.md"), "3. Tell the user it's ready")
-    quoted = [line[2:] for line in again.splitlines() if line.startswith("> ")]   # mock 111, picked 24 Nov
-    assert [q for q in quoted if q] == LAST_MESSAGE
-    message = "\n".join(quoted)
-    assert "tab" not in message and "app.log" not in message and "run.sh" not in message
+def test_setup_md_hands_home_answers_to_the_page_without_repeating_them():
+    text=doc('SETUP.md')
+    assert '/setup' in section(text,'3. Open the setup page')
+    assert 'do not ask those questions again in chat' in text
+    assert 'When browser setup is unavailable' in text
+    assert 'Step 1 of 4: Your AirGradient API token' not in text
 
 
 def test_setup_md_says_what_each_offer_runs():
@@ -661,7 +685,7 @@ def test_setup_md_has_no_question_about_where_it_runs():
     # mock 97: B, then "statement is better": the last message says what's possible; no question first
     assert "Where should the page run" not in doc("SETUP.md")
     rules = doc("AGENTS.md")
-    assert "- No new questions. The first look" in rules and "beyond where the page runs" not in rules
+    assert "- No new questions." in rules and "agents do not repeat these answers in chat" in rules
 
 
 def test_setup_md_commands_use_the_launcher():
@@ -718,17 +742,16 @@ def test_wait_token_gives_up_after_its_limit_and_says_what_to_do_next(root, caps
     assert setup.WAIT_TOKEN_SECONDS < 120   # one wait fits Claude Code's default 2-minute command limit
 
 
-def test_setup_md_ends_the_turn_on_the_token_and_waits_after_done():
-    # Agents skipped the message when told to send it and wait in the same turn (rehearsals, 23 Nov): the turn ends on it.
+def test_setup_md_keeps_token_entry_on_the_page_and_retains_terminal_fallback():
     text = (Path(__file__).resolve().parent.parent / "SETUP.md").read_text()
-    assert "then end your turn" in text and "When the page says Saved, reply **done** here." in text
-    assert "./homeair connect --wait" in text and "no need to reply" not in text
+    assert 'never in chat' in text and 'Do not repeat these forms as chat questions' in text
+    assert "./homeair connect --wait" in text and 'When browser setup is unavailable' in text
 
 
 def test_setup_md_says_where_the_link_is_and_how_to_stop_it():
     # review, Important 4, then --start (14 Nov): the start command prints the setup link and restarts the copy it started
     text = doc("SETUP.md")
-    assert "run `./homeair connect` and open the address it prints" in text and "?code=" not in text
+    assert '`./homeair connect`' in text and '/setup' in text and "?code=" not in text
     assert "`./homeair start` starts or restarts Home Air" in text
 
 
@@ -1056,6 +1079,24 @@ def test_bare_setup_runs_each_step_once_in_order_and_ends_with_the_live_check(ro
     assert code == 0 and calls == ["start_app", "start_at_login", "open_page", "live"]   # the skill is offered after, not added
 
 
+def test_bare_setup_opens_new_or_unfinished_flow_but_keeps_existing_dashboard(root, capsys, calls, monkeypatch):
+    opened=[]
+    monkeypatch.setattr(setup,'open_page',lambda url,env:opened.append(url))
+    code,out=run(root,capsys,env={})
+    assert code==0 and opened[-1].endswith('/setup')
+    import onboarding
+    progress=root/onboarding.PROGRESS_NAME
+    assert onboarding.read_progress(progress).get('last_step')=='location'
+    code,out=run(root,capsys,env={})
+    assert code==0 and opened[-1].endswith('/setup')
+    onboarding.write_progress(progress,{'finished':True})
+    code,out=run(root,capsys,env={})
+    assert code==0 and not opened[-1].endswith('/setup')
+    progress.unlink()
+    code,out=run(root,capsys,env={})
+    assert code==0 and not opened[-1].endswith('/setup')
+
+
 def test_bare_setup_with_nothing_found_opens_the_page_and_skips_the_live_check(root, capsys, monitors, calls):
     # No monitor is an ordinary home: the page opens on the token card, and "Not live yet" would read as a failure.
     code, out = run(root, capsys, env=monitors())
@@ -1302,13 +1343,13 @@ def test_setup_writes_the_roads_without_a_question(root, served_roads, capsys, l
     assert ("isn't built for your area yet" in out) == (expect is None)
 
 
-def test_the_home_command_finds_the_roads_and_leaves_a_hand_set_road_alone(root, served_roads, monkeypatch, capsys):
+def test_the_home_command_replaces_former_manual_roads_at_a_new_place(root, served_roads, monkeypatch, capsys):
     road = f'[road]\nname = "my street"  # by hand\nroute = "{REPO / "static" / "bqe.json"}"\ntoward = [80, 200]\n'
     (root / "config.toml").write_text(f'[place]\ntimezone = "America/Denver"\nindoor = "home"\nindoor_serial = "{IN_SERIAL}"\n\n{road}')
     code, out = run(root, capsys, "--lat", "40.7127", "--lon", "-73.959", env={})
     assert code == 0 and "Roads: the BQE (highway, within 500 m, to the east)" in out, out
     text = (root / "config.toml").read_text()
-    assert road in text and any(r["name"] == "the BQE" for r in tomllib.loads(text)["roads"])
+    assert road not in text and any(r["name"] == "the BQE" for r in tomllib.loads(text)["roads"])
 
 
 def test_a_road_download_that_fails_changes_neither_the_exit_code_nor_the_file(root, capsys):
@@ -1330,8 +1371,7 @@ def test_railway_sends_sectors_not_degrees(root, monkeypatch, served_roads):
 
 
 def test_a_token_backed_address_updates_config_in_place(root, served_roads, capsys):
-    # a saved token takes the account path: it must keep the hand-set [road], hand-written [[roads]], limits, profiles,
-    # home settings and comments byte for byte, and change only the place, the monitors and the auto roads
+    # A move removes location-bound roads while keeping limits, profiles, units and their comments in place.
     keep = (f'[road]\nname = "my street"  # by hand\nroute = "{REPO / "static" / "bqe.json"}"\ntoward = [80, 200]\n\n'
             '[[roads]]\nname = "Kent Avenue"  # the truck route\nkind = "main road"\nside = "W"\n\n'
             '[limits]\nco2 = 900  # stricter\n\n[profiles]\ntoddler = true\nsinus = false\nrunner = false\n\n'
@@ -1342,12 +1382,56 @@ def test_a_token_backed_address_updates_config_in_place(root, served_roads, caps
     assert code == 0, out
     text = (root / "config.toml").read_text()
     assert text.startswith("# my home\n[place]")
-    for block in (keep.split("[[roads]]")[0], '[[roads]]\nname = "Kent Avenue"  # the truck route\nkind = "main road"\nside = "W"\n',
-                  '[limits]\nco2 = 900  # stricter\n\n[profiles]\ntoddler = true\nsinus = false\nrunner = false\n\n[home]\ntemp_unit = "C"  # my choice\n'):
-        assert block in text
+    assert '[limits]\nco2 = 900  # stricter\n\n[profiles]\ntoddler = true\nsinus = false\nrunner = false\n\n[home]\ntemp_unit = "C"  # my choice\n' in text
     data = tomllib.loads(text)
     assert data["place"]["lat"] == 40.7127 and data["profiles"]["toddler"] is True and data["limits"]["co2"] == 900
-    assert data["road"]["name"] == "my street" and any(r["name"] == "the BQE" for r in data["roads"])
+    assert 'road' not in data and 'Kent Avenue' not in text and any(r["name"] == "the BQE" for r in data["roads"])
+
+
+@pytest.mark.parametrize('token',[False,True])
+def test_cli_move_removes_former_place_facts_without_changing_household(root,monkeypatch,capsys,token):
+    text='''# Preserve this home
+[place]
+name="Old home"
+lat=40.7
+lon=-73.9
+timezone="America/New_York"
+country="US"
+pollen_zip="10036"
+region="New York"
+indoor="Bedroom"
+indoor_id=7001
+indoor_serial="aabbccddeeff"
+[profiles]
+asthma=true
+[home]
+temp_unit="C"
+appliances=["dehumidifier"]
+[sources]
+outdoor_from="area"
+[road]
+name="Former road"
+toward=[80,200]
+[[pollen_seasons]]
+name="Former season"
+start=[1,1]
+peak=[[1,5],[1,10]]
+end=[1,20]
+'''
+    text=text.replace('[road]\n',f'[road]\nroute="{REPO / "static" / "bqe.json"}"\n')
+    path=root/'config.toml';path.write_text(text)
+    place=setup.Place(48.8589,2.3618,'Le Marais','Photon','Paris','FR',timezone='Europe/Paris')
+    monkeypatch.setattr(setup,'resolve_place',lambda *a,**k:place)
+    monkeypatch.setattr(setup,'find_roads_step',lambda *a,**k:[])
+    monkeypatch.setattr(setup.check_config,'main',lambda *a,**k:0)
+    code,out=run(root,capsys,'--address','Le Marais, Paris',env={'AIRGRADIENT_TOKEN':TOKEN} if token else {})
+    assert code==0,out
+    saved=path.read_text();cfg=home(root)
+    import tomllib
+    assert tomllib.loads(saved)['place']['country']=='FR' and cfg.place.indoor_serial=='aabbccddeeff'
+    assert all(old not in saved for old in ('10036','New York','Former road','Former season'))
+    assert '# Preserve this home' in saved and cfg.profiles['asthma'] and cfg.temp_unit=='C'
+    assert set(cfg.appliances)=={'dehumidifier'}
 
 
 def test_widened_public_box_does_not_change_the_polar_pick(monkeypatch):

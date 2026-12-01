@@ -5,10 +5,12 @@ The progress file never contains a location, credential or monitor identity.
 """
 
 import json
+import math
 import os
 import tempfile
 from pathlib import Path
 import roads
+import publicmap
 
 from config import APPLIANCES, PROFILES, ConfigError, public_view, set_keys
 
@@ -121,6 +123,32 @@ def road_reason(road):
     }[road.selection]
 
 
+def monitor_rows(cfg, rows):
+    """Selected monitor evidence only: no credential, serial, host or unrelated account row."""
+    out = []
+    for kind in ('indoor', 'outdoor'):
+        name = getattr(cfg.place, kind)
+        if name is None:
+            continue
+        mid = getattr(cfg.place, kind + '_id')
+        candidates = [row for row in rows if isinstance(row, dict) and row.get('locationType') == kind
+                      and (mid is None or row.get('locationId') == mid)]
+        row = candidates[0] if len(candidates) == 1 else {}
+        def pick(*keys, nonnegative=True):
+            return next((row[key] for key in keys if type(row.get(key)) in (int, float) and math.isfinite(row[key]) and (not nonnegative or row[key] >= 0)), None)
+        co2, pm, temp = pick('rco2_corrected', 'rco2'), pick('pm02_corrected', 'pm02'), pick('atmp', 'atmp_corrected', nonnegative=False)
+        metric = ({'key':'co2','value':co2,'unit':'ppm'} if kind == 'indoor' and co2 is not None else
+                  {'key':'pm','value':pm,'unit':'µg/m³'} if pm is not None else
+                  {'key':'temp','value':temp,'unit':'°C'} if temp is not None else None)
+        model = publicmap.plain_text(str(row.get('model') or ''))[:80]
+        out.append({'kind':kind, 'name':name, 'model':model, 'id':mid,
+                    'detected':row.get('via') == 'local' and not row.get('stale') and not row.get('offline'),
+                    'local_configured':bool(getattr(cfg.place, kind + '_serial')),
+                    'via':row.get('via'), 'timestamp':row.get('timestamp'),
+                    'stale':bool(row.get('stale')), 'offline':bool(row.get('offline')), 'metric':metric})
+    return out
+
+
 # Suggestions are short-lived and browser-bound, not household persistence.
 # Keep no cross-browser query cache; a new query replaces that browser's old choices.
 MAX_CANDIDATES = 160  # 32 remembered browsers × five displayed choices
@@ -168,23 +196,34 @@ class Candidates:
             return item[2]
 
 
-def location_patch(text, place):
+def location_moved(text, place):
+    """Compare local exact points, never the rounded runtime projection."""
+    import tomllib
+    from place_lookup import EXACT_DECIMALS
+    old = tomllib.loads(text).get('place') or {}
+    previous = tuple(round(old[key], EXACT_DECIMALS) for key in ('lat','lon')) if all(type(old.get(key)) in (int,float) for key in ('lat','lon')) else None
+    point = tuple(round(value, EXACT_DECIMALS) for value in (place.lat,place.lon))
+    return previous != point or bool(old.get('country') and old['country'] != place.country)
+
+
+def needs_outdoor_source(text, place):
+    """First place or move for an indoor-only home; keep a same-place explicit source."""
+    import tomllib
+    raw = tomllib.loads(text)
+    old = raw.get('place') or {}
+    return bool(old.get('indoor') and not old.get('outdoor') and
+                (location_moved(text, place) or not (raw.get('sources') or {}).get('outdoor_from')))
+
+
+def location_patch(text, place, outdoor_source=None):
     """A new confirmed place, keeping household/monitors and removing old location-derived facts."""
     import re
     import tomllib
     from config import set_monitor_keys
-    from place_lookup import EXACT_DECIMALS
 
     raw = tomllib.loads(text)
     old = raw["place"]
-    previous = (
-        tuple(round(old[k], EXACT_DECIMALS) for k in ("lat", "lon"))
-        if all(type(old.get(k)) in (int, float) for k in ("lat", "lon"))
-        else None
-    )
-    moved = previous != (place.lat, place.lon) or (
-        old.get("country") and old["country"] != place.country
-    )
+    moved = location_moved(text, place)
     if moved:
         # Roads and seasonal tables describe the old location, including manually supplied ones.
         lines, skip = [], False
@@ -229,6 +268,8 @@ def location_patch(text, place):
         old.get("indoor") and not old.get("outdoor") and not sources.get("outdoor_from")
     ):
         text = set_keys(text, "sources", {"outdoor_from": "area"})
+    if outdoor_source is not None:
+        text = set_keys(text, 'sources', {'outdoor_from':outdoor_source})
     if place.country != "US":
         text = set_keys(text, "sources", {"smoke": False})
     if "temp_unit" not in (raw.get("home") or {}):

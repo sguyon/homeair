@@ -45,6 +45,7 @@ def home(monkeypatch, tmp_path):
     monkeypatch.setattr(server.token_setup, "DOCKER_MARKER", tmp_path / "no-container")
     monkeypatch.setattr(server.token_setup, "PODMAN_MARKER", tmp_path / "no-podman")
     monkeypatch.setattr(server, "token_state", server.token_setup.TokenState())
+    monkeypatch.setattr(server, 'ACCOUNT_MATCH', {})
     old = server.CFG
     apply = server.use_config
     server.use_config(config.load_config(os.environ))
@@ -343,6 +344,58 @@ def test_location_save_keeps_household_and_exact_point_only_in_local_form(
         assert "40.7581" not in page and '"_private_point"' not in page
     assert "lat = 40.7581" in path.read_text() and 'temp_unit = "C"' in path.read_text()
     assert "# retain this note" in path.read_text() and calls == [(None, "US")]
+
+
+def test_indoor_only_location_uses_the_shared_measured_outdoor_selection(home, monkeypatch):
+    import place_lookup, publicmap
+    from datetime import datetime, timezone
+    c,path=home
+    path.write_text(config.set_keys(SEED,'place',{'indoor':'Bedroom','indoor_serial':'aabbccddeeff'}))
+    server.use_config(config.load_config(os.environ))
+    state=bootstrap(c)
+    place=place_lookup.ResolvedPlace(40.7581,-73.9858,'Manhattan','Photon','Manhattan, New York, US','US',timezone='America/New_York')
+    monkeypatch.setattr(place_lookup,'resolve_address',lambda *a,**k:place)
+    monkeypatch.setattr(server,'LOOKUP_NEXT_AT',0)
+    monkeypatch.setattr(server.road_data,'setup_roads',lambda *a,**k:server.road_data.SetupResult('not_built'))
+    calls=[]
+    def area(lat,lon,km):
+        calls.append((lat,lon))
+        return [{'locationId':9001,'latitude':40.759,'longitude':-73.986,'pm02_corrected':4,'timestamp':datetime.now(timezone.utc).isoformat()}]
+    monkeypatch.setattr(publicmap,'fetch_area',area)
+    answer=c.post('/api/onboarding/location',base_url=BASE,headers=ORIGIN,
+                  json={'query':'Times Square, New York','revision':state['revision'],'setup_nonce':state['nonce']})
+    assert answer.status_code==200
+    assert config.load_config({'CONFIG_FILE':str(path)}).outdoor_from==9001
+    assert calls==[(40.76,-73.99)]
+
+
+def test_browser_expiry_plan_keeps_current_indoor_warning_without_another_source_read(home,canned,monkeypatch):
+    from datetime import datetime,timedelta,timezone
+    import sources
+    c,path=home
+    text=config.set_keys(SEED,'place',{'indoor':'Bedroom','indoor_id':7001,'outdoor':'Porch','outdoor_id':7002})
+    text=config.set_keys(text,'profiles',{key:key=='over65' for key in config.PROFILES})
+    path.write_text(text);server.use_config(config.load_config(os.environ))
+    now=datetime(2026,11,29,18,tzinfo=timezone.utc)
+    monkeypatch.setattr(sources,'local_now',lambda:now)
+    weather=sources.get_open_meteo_data();calls=[]
+    monkeypatch.setattr(sources,'get_open_meteo_data',lambda *a,**k:calls.append('weather') or weather)
+    payload={'format':'read','indoor_location_id':7001,'outdoor_location_id':7002,
+             'indoor_at':now.isoformat(),'outdoor_at':(now-timedelta(seconds=599)).isoformat(),
+             'indoor_via':'cloud','outdoor_via':'cloud','indoor_co2':600,'indoor_humidity':45,
+             'indoor_temp_c':29,'indoor_pm25':4,'outdoor_temp_c':17,'outdoor_humidity':45,'outdoor_pm25':4}
+    baseline=c.post('/api/analyze',base_url=BASE,json=payload).get_json()
+    ordinary_calls=len(calls);calls.clear()
+    planned=c.post('/api/analyze',base_url=BASE,json={**payload,'expiry_updates':True}).get_json()
+    assert len(calls)==ordinary_calls
+    assert 'summary_updates' not in baseline
+    assert len(planned['summary_updates'])==2
+    first,last=planned['summary_updates']
+    assert datetime.fromisoformat(first['at'])==now+timedelta(seconds=1)
+    heat=next(item for item in first['summary']['items'] if item['id']=='indoor_temp')
+    assert heat['action']['text']=='Cool the room' and 'Opening a window can help' not in heat['why']
+    assert first['status']=='warn' and first['summary']['all_clear'] is False
+    assert last['summary']['expired'] and not last['summary']['all_clear']
 
 
 def test_reloaded_form_reads_file_choices_and_revision_together(home):

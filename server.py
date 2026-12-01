@@ -24,6 +24,7 @@ from flask import Flask, Response, g, jsonify, request, send_file, make_response
 import budgets
 import config as config_mod
 import onboarding
+import publicmap
 import place_lookup
 import phrases
 import road_data
@@ -462,6 +463,17 @@ def token_mode():
     return setup_mode() or MODE == "local"
 
 
+def empty_home_dashboard():
+    """Missing monitor access is an empty home, independent of optional progress metadata."""
+    no_selected = all(getattr(CFG.place, kind) is None for kind in ('indoor','outdoor'))
+    return MODE == 'no_token' or (MODE == 'local' and POLLER is None) or (MODE == 'live' and no_selected)
+
+
+def finished_empty_home():
+    path = onboarding_progress_path()
+    return empty_home_dashboard() and path is not None and onboarding.read_progress(path).get('finished', False)
+
+
 def print_setup_link(port):
     """The start line names where the token goes, when none is saved."""
     if not real_value(TOKEN):
@@ -511,8 +523,9 @@ def render_page(error=None, status=200, card=False):
     # A fresh copy (the demo, no home yet) shows only the card: the token box with its link, then "saved" until setup restarts it.
     just_saved = card and request.args.get("saved") == "1" and bool(token_state.saved)   # /connect?saved=1 after a save
     saved = (setup_mode() and MODE == "demo" and token_state.saved) or just_saved
-    show_setup = MODE == "no_token" or saved or (token_mode() and card)
-    html = inject_app(html, setup_page=show_setup)
+    empty_home = empty_home_dashboard() and not card
+    show_setup = (MODE == "no_token" and not empty_home) or saved or (token_mode() and card)
+    html = inject_app(html, setup_page=show_setup, empty_home=empty_home)
     if show_setup:
         entry = token_setup.allowed(request, env_path, TOKEN, "no_token" if MODE != "local" else "local")
         open_box = entry and not saved   # this computer's page: the checks in token_setup.allowed
@@ -546,6 +559,21 @@ def render_page(error=None, status=200, card=False):
     return response
 
 
+def token_json_request():
+    return request.is_json or request.accept_mimetypes.best == 'application/json'
+
+
+def token_response(error=None, status=200):
+    """Two renderers for the same guarded token handler; JSON never contains the credential."""
+    if not token_json_request():
+        return render_page(error, status, card=True)
+    return onboarding_reply(error, status)
+
+
+def token_already_saved():
+    return token_response() if token_json_request() else redirect('/', code=303)
+
+
 @app.route("/api/token", methods=["POST"])
 def save_token():
     """The token box's save, whenever no token is saved. Validate unlocked, then serialize the final check and save.
@@ -555,51 +583,58 @@ def save_token():
         if (MODE == "demo" and not setup_mode()) or not token_setup.local_entry(request, env_path) or not token_setup.same_origin(request):
             return jsonify(error="Token entry is only available on this computer's local page."), 403
         if token_setup.has_token(env_path, TOKEN):
-            return redirect("/", code=303)   # sent twice, or from an old tab: the page shows where things stand
+            return token_already_saved()   # sent twice, or from an old tab: the page shows where things stand
         if not token_mode():
             return jsonify(error="Token entry is only available on this computer's local page."), 403
         request.max_content_length = token_setup.TOKEN_POST_MAX_BYTES
-        if not token_state.consume(request, request.form.get("setup_nonce", "")):
+        values = request.get_json(silent=True) if request.is_json else request.form
+        values = values if isinstance(values, dict) or hasattr(values, 'get') else {}
+        if not token_state.consume(request, values.get('setup_nonce', '')):
             # A page, never raw JSON: a fresh form, ready for the token.
-            return render_page(FORM_EXPIRED_ERROR, 403, card=True)
+            return token_response(FORM_EXPIRED_ERROR, 403)
         retry = token_state.retry_after()
         if retry:
-            response = render_page("Too many attempts. Wait five minutes, then try again.", 429, card=True)
+            response = token_response("Too many attempts. Wait five minutes, then try again.", 429)
             response.headers["Retry-After"] = str(retry)
             return response
-        candidate = request.form.get("token", "").strip()
+        candidate = values.get('token', '')
+        candidate = candidate.strip() if isinstance(candidate, str) else ''
         if (not candidate or len(candidate) > token_setup.TOKEN_MAX_LENGTH
                 or not token_setup.TOKEN_CHARACTERS.fullmatch(candidate) or not real_value(candidate)):
             token_state.failed()
-            return render_page(TOKEN_FORMAT_ERROR, 400, card=True)
+            return token_response(TOKEN_FORMAT_ERROR, 400)
     try:
         accepted = sources.validate_token(candidate)
     except (sources.requests.RequestException, ValueError):
         with token_state.lock:
             token_state.failed()
-            return render_page("AirGradient didn't answer. Try again shortly.", 502, card=True)
+            return token_response("AirGradient didn't answer. Try again shortly.", 502)
 
+    source_choice = prepare_account_source(accepted) if accepted is not None else None
     with token_state.lock:
         if accepted is None:
             token_state.failed()
-            return render_page(TOKEN_REFUSED_ERROR, 400, card=True)
+            return token_response(TOKEN_REFUSED_ERROR, 400)
         # Recheck for a token written while the validation call was waiting.
         if token_setup.has_token(env_path, TOKEN):
-            return redirect("/", code=303)   # another tab or the terminal won: keep theirs, show the page
+            return token_already_saved()   # another tab or the terminal won: keep theirs, show the page
         try:
             write_env_key(env_path, "AIRGRADIENT_TOKEN", candidate)
         except (OSError, UnicodeError, ValueError):
-            return render_page("Couldn't save the token. Check that the app's folder is writable.", 500, card=True)
+            return token_response("Couldn't save the token. Check that the app's folder is writable.", 500)
         os.environ["AIRGRADIENT_TOKEN"] = candidate
         home_ready = MODE == "local"   # monitors already read on the Wi-Fi: the home is there; the card says to go back to the agent
         TOKEN, MODE = candidate, server_mode(CFG, candidate)
         budgets.clear("ag_current")   # a refused token's pause ends with a new one
         budgets.clear("ag_history")
-        take_account(accepted)
+        sources.remember_account(accepted)
+        take_account(accepted, source_choice)
         start_alerts()   # Home Air with nothing to read before the token reads the home now
         token_state.saved = {"monitors": sources.account_monitors(accepted)}   # their names and kinds, for the "connected" card
         token_state.nonces.clear()
         token_state.failures.clear()
+        if token_json_request():
+            return token_response()
         response = redirect("/connect?saved=1" if home_ready else "/", code=303)
         response.headers["Cache-Control"] = "no-store"
         response.delete_cookie(token_setup.COOKIE_NAME)
@@ -647,47 +682,124 @@ def switch_road():
     return jsonify({"roads": APP_VIEW["roads"], "roads_status": APP_VIEW["roads_status"]})
 
 
-def take_account(rows):
-    """After a token is saved: the home's monitors matched to the account's (sources.match_account) are written to the
-    config file, a backup first, and the app switches to it with no restart: the new mode, the poller's monitors, then
-    the history's last FILL_DAYS filled from the cloud. An indoor-only home with a place gets the area's estimate as its
-    outdoor source (the config needs one). A config that isn't a file (CONFIG_TOML), the demo, or a file that can't be
-    read or written stays as it was; the token is saved either way."""
-    global MODE
-    path = config_path(CFG)
-    if path is None:
-        return
+ONBOARDING_PATH = config_path(CFG)
+ONBOARDING_TARGET = ONBOARDING_PATH.resolve() if ONBOARDING_PATH is not None else None
+
+ACCOUNT_MATCH = {}  # latest token matching outcome; never credentials or raw account rows
+
+
+def onboarding_target_writable():
+    """The startup-bound local file; callers still apply their own request/environment guard."""
+    path = ONBOARDING_PATH
     try:
-        text = path.read_text(encoding="utf-8")
-        new = set_monitor_keys(text, sources.match_account(load_config({"CONFIG_TOML": text}), rows))
+        return bool(path is not None and not CFG.demo
+                    and path.resolve(strict=True) == ONBOARDING_TARGET and path.is_file()
+                    and path.stat().st_mode & 0o222 and ONBOARDING_TARGET.parent.stat().st_mode & 0o222
+                    and os.access(ONBOARDING_TARGET.parent, os.W_OK | os.X_OK))
+    except OSError:
+        return False
+
+
+def apply_onboarding_config(expected_revision, transform):
+    """Caller holds token_state.lock: edit the bound file, apply, restore on apply failure."""
+    previous = CFG
+    result = config_mod.edit(ONBOARDING_PATH, expected_revision, transform)
+    try:
+        use_config(replace_config(result.config, source=previous.source))
+    except Exception:
+        if result.changed:
+            replace_text(ONBOARDING_PATH, result.previous_text)
+        use_config(previous)
+        raise
+    return result
+
+
+def prepare_account_source(rows):
+    """Cloud-only first setup can select an indoor monitor after Location; no network under the save lock."""
+    if not onboarding_target_writable():
+        return None
+    try:
+        import tomllib
+        text = ONBOARDING_PATH.read_text(encoding='utf-8')
+        cfg = load_config({'CONFIG_TOML':text})
+        candidate = tomllib.loads(set_monitor_keys(text, sources.match_account(cfg, rows).updates))
+        place = candidate.get('place') or {}
+        point = road_data._exact_place({'place':place})
+        if not point or not place.get('indoor') or place.get('outdoor') or (candidate.get('sources') or {}).get('outdoor_from'):
+            return None
+    except (OSError, UnicodeError, ConfigError, ValueError):
+        return None
+    try:
+        value = publicmap.select_outdoor_source(*point)
+    except Exception:
+        value = 'model'
+    return {'point':point, 'country':place.get('country'), 'value':value}
+
+
+def take_account(rows, source_choice=None):
+    """Match the accepted account under the existing save lock; token persistence stands on its own."""
+    global MODE, ACCOUNT_MATCH
+    with token_state.lock:
+        if not onboarding_target_writable():
+            ACCOUNT_MATCH = {'matching':'needs_local_setup', 'notice':'The token is saved. Monitor selection needs a writable local config.toml.'}
+            return ACCOUNT_MATCH
         try:
-            load_config({"CONFIG_TOML": new})
-        except ConfigError:   # an indoor monitor with a place and no outdoor one: the area's estimate, which needs no call now
-            new = add_key(new, "sources", "outdoor_from", "area")
-            load_config({"CONFIG_TOML": new})   # never write a file the app can't start with
-        if new != text:
-            backup_config(path)
-            replace_text(path, new)
-        cfg = load_config(os.environ)
-    except (OSError, UnicodeError, ConfigError) as error:
-        print(f"The token is saved, but the monitors couldn't be written to the config ({type(error).__name__})", file=sys.stderr, flush=True)
-        return
-    if cfg is None or cfg.demo:
-        return
-    use_config(cfg)
-    MODE = server_mode(CFG, TOKEN)
-    if POLLER is not None:
-        POLLER.use(config_monitors(CFG))
-    elif sources.local_reads_on():
-        start_local_reads()
-    sources.start_fill("token")
+            raw = ONBOARDING_PATH.read_bytes()
+            cfg = load_config({'CONFIG_TOML':raw.decode('utf-8')})
+            match = sources.match_account(cfg, rows)
+            new = set_monitor_keys(raw.decode('utf-8'), match.updates)
+            if source_choice:
+                import tomllib
+                candidate = tomllib.loads(new)
+                place = candidate.get('place') or {}
+                if (not (candidate.get('sources') or {}).get('outdoor_from')
+                        and road_data._exact_place({'place':place}) == source_choice['point']
+                        and place.get('country') == source_choice['country']):
+                    new = config_mod.set_keys(new, 'sources', {'outdoor_from':source_choice['value']})
+            try:
+                load_config({'CONFIG_TOML': new})
+            except ConfigError:
+                # A newly selected indoor-only home needs the existing outdoor-area default.
+                new = add_key(new, 'sources', 'outdoor_from', 'area')
+            apply_onboarding_config(hashlib.sha256(raw).hexdigest(), lambda text: new)
+        except (OSError, UnicodeError, ConfigError, ValueError):
+            ACCOUNT_MATCH = {'matching':'failed', 'notice':'The token is saved, but monitor selection could not be saved. Check the local settings, then restart Home Air.',
+                             'candidates':sources.account_candidates(rows)}
+            return ACCOUNT_MATCH
+        except Exception:
+            ACCOUNT_MATCH = {'matching':'failed', 'notice':'The token is saved. Previous monitor settings were restored; restart Home Air to retry selection.'}
+            return ACCOUNT_MATCH
+        MODE = server_mode(CFG, TOKEN)
+        followup_problem = None
+        try:
+            if POLLER is not None:
+                POLLER.use(config_monitors(CFG))
+            elif sources.local_reads_on():
+                start_local_reads()
+            sources.start_fill('token')
+        except Exception:
+            followup_problem = 'The token and monitor choices are saved. Restart Home Air to resume readings and history loading.'
+        selected = any(getattr(CFG.place, kind + '_id') is not None for kind in ('indoor','outdoor'))
+        state = 'partial' if selected and match.problem else 'choice_needed' if match.problem else 'ready' if selected else 'no_monitors'
+        ACCOUNT_MATCH = {'matching':state}
+        if match.problem:
+            ACCOUNT_MATCH.update(notice=match.problem, candidates=sources.account_candidates(rows))
+        if match.replaced:
+            kinds = ' and '.join(match.replaced)
+            ACCOUNT_MATCH['notice'] = f'The {kinds} monitor found on Wi-Fi was not in this account. Home Air now uses the account’s monitor instead.'
+        if followup_problem:
+            ACCOUNT_MATCH['notice'] = followup_problem
+        return ACCOUNT_MATCH
 
 
 def adopt_saved_token(start=lambda fn: threading.Thread(target=fn, daemon=True, name="token-match").start()):
     """A token typed into .env by hand never went through the box: at start, when a monitor read on the Wi-Fi has no
     cloud id yet, do what saving it on the page does (take_account: the ids written with a backup, the 7-day fill),
     after one call for the account's monitors. In the background: the start never waits on the cloud."""
-    if MODE != "live" or POLLER is None or not any(m.location_id in sources.localnet.LOCAL_IDS.values() for m in config_monitors(CFG)):
+    if MODE != 'live' or not CFG or CFG.demo or not token_setup.local_machine():
+        return
+    chosen = [kind for kind in ('indoor','outdoor') if getattr(CFG.place, kind) is not None]
+    if chosen and all(getattr(CFG.place, kind + '_id') is not None for kind in chosen):
         return
 
     def match():
@@ -700,8 +812,10 @@ def adopt_saved_token(start=lambda fn: threading.Thread(target=fn, daemon=True, 
         if rows is None:
             print("AirGradient refused the token in .env: the monitors stay read on the Wi-Fi", file=sys.stderr, flush=True)
             return
+        source_choice = prepare_account_source(rows)
         with token_state.lock:
-            take_account(rows)
+            sources.remember_account(rows)
+            take_account(rows, source_choice)
     start(match)
 
 
@@ -719,36 +833,28 @@ def page_clock():
     return None
 
 
-def inject_app(html, setup_page=False):
+def inject_app(html, setup_page=False, empty_home=False):
     """The home's config for the page's scripts (config.public_view), as window.APP before the first of them.
     Every "<" is escaped (\\u003c, still the same JSON) so no config value can close the script or open a comment."""
     now = None if setup_page else page_clock()   # the token card never shows the demo's moments
     import alerts   # here: server.py imports it at the end, after the routes
     alerts_state = alerts.available(request, demo=MODE == "demo", reading=reads_home())   # where this request's page can turn alerts on
     data = json.dumps({**page_view(), "offline_after_min": OFFLINE_AFTER_MIN, "alerts": alerts_state, "alerts_quiet": list(QUIET_DEFAULT),
-                       "env": icon_env(), **({"now": now} if now else {}), **({"state": "no_token"} if MODE == "no_token" or setup_page else {"state": "local"} if MODE == "local" else {})}, ensure_ascii=False).replace("<", "\\u003c")
+                       "env": icon_env(), **({"now": now} if now else {}), **({"state":"empty"} if empty_home else {"state": "no_token"} if MODE == "no_token" or setup_page else {"state": "local"} if MODE == "local" else {})}, ensure_ascii=False).replace("<", "\\u003c")
     return html.replace("<script src=", f"<script>window.APP = {data};</script>\n<script src=", 1)
 
 
 # ---- focused local onboarding ---------------------------------------------------------------
 # Bind the configured path and its resolved target once. A startup-configured symlink is valid;
 # a later rebind must never redirect a browser write.
-ONBOARDING_PATH = config_path(CFG)
-ONBOARDING_TARGET = ONBOARDING_PATH.resolve() if ONBOARDING_PATH is not None else None
+
 SETUP_POST_MAX_BYTES = 8192  # bytes: short, allowlisted settings answers only
 
 
 def onboarding_writable():
-    path = ONBOARDING_PATH
-    try:
-        return bool(path is not None and not CFG.demo
-                    and token_setup.local_request(request) and not token_setup.forwarded(request)
-                    and token_setup.local_host(request) and token_setup.local_machine()
-                    and path.resolve(strict=True) == ONBOARDING_TARGET and path.is_file()
-                    and path.stat().st_mode & 0o222 and ONBOARDING_TARGET.parent.stat().st_mode & 0o222
-                    and os.access(ONBOARDING_TARGET.parent, os.W_OK | os.X_OK))
-    except OSError:
-        return False
+    return bool(onboarding_target_writable() and token_setup.local_request(request)
+                and not token_setup.forwarded(request) and token_setup.local_host(request)
+                and token_setup.local_machine())
 
 
 def onboarding_progress_path():
@@ -771,7 +877,34 @@ def onboarding_view():
             except (OSError, UnicodeError, ConfigError):
                 capabilities['edit'] = False
                 problem = "The saved settings cannot be read. Run ./homeair check --config to see the problem."
-        state = onboarding.public_state(cfg, progress, [], capabilities)
+        monitors = onboarding.monitor_rows(cfg, sources.monitor_snapshot(cfg))
+        for monitor in monitors:
+            serial = getattr(cfg.place, monitor['kind'] + '_serial')
+            mid = getattr(cfg.place, monitor['kind'] + '_id')
+            history = {'mode':'stored' if serial else 'cloud' if mid and real_value(TOKEN) else 'none',
+                       'fill':sources.fill_status(serial, mid) if serial and mid else {'state':'not_started'}, 'coverage':None}
+            if serial and STORE is not None:
+                try:
+                    now = datetime.now(timezone.utc)
+                    history['coverage'] = STORE.coverage(serial, now - timedelta(days=sources.FILL_DAYS), now)
+                except Exception:
+                    history['unavailable'] = True
+            elif serial:
+                history['unavailable'] = True
+            monitor['history'] = history
+            monitor['recording'] = bool(serial and STORE is not None and POLLER is not None)
+        state = onboarding.public_state(cfg, progress, monitors, capabilities)
+        configured = bool(real_value(TOKEN) or token_setup.has_token(env_path, TOKEN))
+        selected = any(getattr(cfg.place, kind + '_id') is not None for kind in ('indoor','outdoor'))
+        state['token'] = {'configured':configured, 'pending_load':configured and not bool(real_value(TOKEN)),
+                          'matching':ACCOUNT_MATCH.get('matching', 'ready' if configured and selected else 'pending' if configured else 'not_added')}
+        if ACCOUNT_MATCH.get('notice'):
+            state['token']['notice'] = ACCOUNT_MATCH['notice']
+        if capabilities['edit'] and token_setup.form_request(request):
+            state['token']['candidates'] = ACCOUNT_MATCH.get('candidates') or []
+        if POLLER is not None:
+            state['also_found'] = {kind:len(rows) for kind,rows in POLLER.others().items()}
+
         state['revision'] = revision
         state['lookup'] = {'min_chars': place_lookup.AUTOCOMPLETE_MIN_CHARS,
                            'pause_ms': place_lookup.AUTOCOMPLETE_PAUSE_MS,
@@ -812,7 +945,7 @@ def onboarding_page():
         if state['capabilities']['edit'] and token_setup.form_request(request):
             state['nonce'], browser = token_state.issue(request)
             state.update(onboarding_private_point())
-    response = make_response(version_assets(render_template('onboarding.html', state=state, demo=CFG.demo)))
+    response = make_response(version_assets(render_template('onboarding.html', state=state, demo=CFG.demo, token_max_length=token_setup.TOKEN_MAX_LENGTH)))
     if browser:
         response.set_cookie(token_setup.COOKIE_NAME, browser, httponly=True, samesite='Strict', secure=request.is_secure)
     return onboarding_headers(response)
@@ -857,9 +990,8 @@ def save_onboarding_settings(data, transform, progress):
     with token_state.lock:
         if not onboarding_writable():
             return onboarding_reply('Settings can be changed only on this computer at localhost.', 403)
-        previous_cfg = CFG
         try:
-            result = config_mod.edit(ONBOARDING_PATH, data.get('revision'), transform)
+            result = apply_onboarding_config(data.get('revision'), transform)
         except config_mod.RevisionConflict:
             return onboarding_reply('Settings changed. Reload to review the saved choices before saving again.', 409)
         except ConfigError as error:
@@ -868,12 +1000,7 @@ def save_onboarding_settings(data, transform, progress):
             return onboarding_reply("Couldn't save these settings. Check the choices and try again.", 400)
         except (OSError, UnicodeError, ValueError):
             return onboarding_reply("Couldn't save these settings. Check the choices and try again.", 400)
-        try:
-            use_config(replace_config(result.config, source=previous_cfg.source))
         except Exception:
-            if result.changed:
-                replace_text(ONBOARDING_PATH, result.previous_text)
-            use_config(previous_cfg)
             return onboarding_reply("Couldn't apply these settings. Your previous settings are restored.", 500)
         notice = None
         try:
@@ -956,6 +1083,7 @@ def onboarding_location():
         try:
             if data.get('revision') != config_mod.revision(ONBOARDING_PATH):
                 return onboarding_reply('Settings changed. Reload to review the saved choices.', 409)
+            previous_text = ONBOARDING_PATH.read_text(encoding='utf-8')
         except OSError:
             return onboarding_reply("Couldn't read the saved settings. Try again.", 500)
     choice = None
@@ -985,10 +1113,19 @@ def onboarding_location():
         previous = road_data._exact_place({'place': raw})
     except (OSError, ValueError, KeyError):
         return onboarding_reply("Couldn't read the saved settings. Try again.", 500)
-    response = save_onboarding_settings(data, lambda text: onboarding.location_patch(text, place), {'last_step': 'location'})
+    outdoor_source, source_notice = None, None
+    if onboarding.needs_outdoor_source(previous_text, place):
+        try:
+            outdoor_source = publicmap.select_outdoor_source(place.lat, place.lon)
+        except Exception:
+            outdoor_source = 'model'
+            source_notice = 'Nearby public monitors could not be checked. Outdoor air will use a forecast estimate.'
+    response = save_onboarding_settings(data, lambda text: onboarding.location_patch(text, place, outdoor_source), {'last_step': 'location'})
     if response.status_code != 200:
         return response
     saved = response.get_json()
+    if source_notice:
+        saved['notice'] = source_notice
     # Slow downloads stay outside the save lock; road_data repeats its same-place check
     # under that same lock before it writes, preserving concurrent household edits.
     result = road_data.setup_roads(ONBOARDING_PATH, previous, lock=token_state.lock, country=place.country)
@@ -1010,6 +1147,20 @@ def onboarding_location():
         fresh['road_lookup'] = result.status
         response.set_data(json.dumps(fresh))
     return response
+
+
+@app.route('/api/onboarding/history', methods=['POST'])
+def onboarding_history():
+    data = onboarding_input()
+    if data is None:
+        return onboarding_headers(jsonify(error='This form is unavailable or expired. Reload the local page.')), 403
+    with token_state.lock:
+        if not onboarding_writable() or not real_value(TOKEN):
+            return onboarding_reply('Add AirGradient access on this computer before retrying history.', 403)
+        if data.get('revision') != config_mod.revision(ONBOARDING_PATH):
+            return onboarding_reply('Settings changed. Reload before retrying history.', 409)
+        sources.start_fill('onboarding retry')
+        return onboarding_reply()
 
 
 @app.route('/api/onboarding/progress', methods=['POST'])
@@ -1178,6 +1329,8 @@ def usage():
 
 @app.route("/api/current")
 def current():
+    if finished_empty_home() or (MODE == 'live' and empty_home_dashboard()):
+        return jsonify([])
     if MODE == "no_token" or (MODE == "local" and POLLER is None):   # nothing to read yet: the page says so; an expired token is a 502 below
         return jsonify({"state": "no_token"})
     try:
@@ -1368,6 +1521,12 @@ def analyze():
     """The page's air summary as one JSON object. Only "format": "read" is served."""
     data = request.get_json(silent=True) or {}
     if data.get("format") == "read":
+        if empty_home_dashboard() and (data.get('empty_home') is True or finished_empty_home()):
+            now = sources.local_now()
+            card = summary_rules.build_summary({}, [], [], [], [], [], False, None, None, [], [], now, cfg=CFG)
+            card.update(all_clear=False, empty_home=True, incomplete=['monitors'])
+            return jsonify(generated_at=now.isoformat(), clock=card['clock'], status='muted',
+                           why='No monitor readings yet.', also=[], profiles=[], summary=card, limits=card['limits'], inputs={})
         return jsonify(air_read.build_air_read(data))
     return jsonify({"error": 'POST {"format": "read", ...}'}), 400
 

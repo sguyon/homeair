@@ -11,6 +11,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 
 import upstream
+from config import PLACE_DECIMALS
 from summary import corrected_pm   # AirGradient's EPA correction: one home for the demo and every home's neighbors
 
 OUTDOOR_PREFIX = "O-"   # AirGradient model names: "O-..." outdoor (Open Air), "I-..." indoor
@@ -28,6 +29,9 @@ AREA_URL = f"{MAP_API}/measurements/current/area"   # the monitors in a box, wit
 MAP_SOURCE = "AirGradient"   # the map's entries from AirGradient monitors (it lists other networks' sensors too)
 OWN_KM = 0.1   # km: a map monitor this close to the home is the home's own outdoor monitor, never listed as a neighbor
 KM_PER_DEG = 111.32   # km per degree of latitude (and of longitude at the equator)
+PLACE_HALF_CELL_DEG = 10 ** -PLACE_DECIMALS / 2  # degrees: maximum rounding shift for source discovery
+PUBLIC_AREA_MARGIN_KM = 1  # km: preserve the existing eligible area around the exact point
+PUBLIC_ROUNDING_MARGIN_KM = 0.05  # km: protect rounded-request coverage at box edges
 LOCATION_TTL = 24 * 3600   # s: how long a monitor's name and place stay cached (they rarely change)
 HISTORY_TTL = 300   # s: how long a monitor's history stays fresh in the cache (5 min, like its weather)
 MAP_WAIT = 5   # s: how long a request waits on the map (its id, then its history) before drawing the model's past instead
@@ -189,6 +193,21 @@ def suggest(world, lat, lon, now=None):
     if first and first[0] <= NEARBY_SOURCE_KM:
         return first[1].get("locationId"), first, len(near)
     return ("area" if len(near) >= AREA_MIN_MONITORS else "model"), first, len(near)
+
+
+def select_outdoor_source(exact_lat, exact_lon):
+    """One rounded public-map request, exact local ranking; shared by browser and CLI setup.
+
+    Optional transport failure is handled by each caller with a forecast fallback and its own message.
+    """
+    lat, lon = round(exact_lat, PLACE_DECIMALS), round(exact_lon, PLACE_DECIMALS)
+    rounding_km = KM_PER_DEG * PLACE_HALF_CELL_DEG * math.hypot(1, math.cos(math.radians(lat)))
+    world = fetch_area(lat, lon, AREA_KM + PUBLIC_AREA_MARGIN_KM + rounding_km + PUBLIC_ROUNDING_MARGIN_KM)
+    bounds = box(exact_lat, exact_lon, AREA_KM + PUBLIC_AREA_MARGIN_KM)
+    eligible = [m for m in world if bounds['ymin'] <= m['latitude'] <= bounds['ymax']
+                and bounds['xmin'] <= m['longitude'] <= bounds['xmax']]
+    pick, _, _ = suggest(eligible, exact_lat, exact_lon, datetime.now(timezone.utc))
+    return pick
 
 
 def in_north_america(monitor):

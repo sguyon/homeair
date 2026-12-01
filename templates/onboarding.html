@@ -45,10 +45,31 @@ document.documentElement.dataset.theme = theme || (matchMedia('(prefers-color-sc
     <footer class="setup-actions"><button type="button" class="setup-primary" id="location-next" hidden>Next</button></footer>
   </section>
   <section id="step-profiles" class="setup-step" aria-labelledby="profiles-title" hidden><div class="setup-heading"><h1 id="profiles-title" tabindex="-1">Which profiles match your home?</h1><p>Profiles adjust the limits and actions for the people who live here.</p></div><form id="profiles-form"><div id="profile-choices"></div><fieldset class="setup-equipment"><legend>Equipment</legend><p>Equipment choices guide drying actions and identify gas cooking as a possible particle source.</p><div id="equipment-choices"></div></fieldset><p id="profiles-error" role="alert" class="setup-error" hidden></p><footer class="setup-actions"><button type="submit" class="setup-primary"{% if not state.capabilities.edit %} disabled{% endif %}>Next</button></footer></form></section>
-  <section id="step-monitors" class="setup-step" aria-labelledby="monitors-title" hidden><div class="setup-heading"><h1 id="monitors-title" tabindex="-1">Your monitors</h1><p id="monitors-introduction"></p></div><div id="setup-monitors"></div><div id="setup-cloud"></div></section>
+  <section id="step-monitors" class="setup-step" aria-labelledby="monitors-title" hidden><div class="setup-heading"><h1 id="monitors-title" tabindex="-1">Your monitors</h1><p id="monitors-introduction"></p></div><div id="setup-monitors"></div>
+    <section id="setup-cloud" class="setup-token" aria-labelledby="setup-cloud-title">
+      <div class="setup-token-heading"><h2 id="setup-cloud-title">Add AirGradient history</h2><span id="setup-token-time">~1 min</span></div>
+      <p id="setup-cloud-description">Up to 7 days of history, plus monitor access from a hosted server.</p>
+      <div id="setup-token-entry"{% if not state.capabilities.token %} hidden{% endif %}>
+        <ol class="setup-token-steps">
+          <li>{% set onboarding = true %}{% include 'token_instructions.html' %}</li>
+          <li><form id="setup-token-form" action="/api/token" method="post" autocomplete="off">
+            <input type="hidden" name="setup_nonce" value="{{ state.nonce or '' }}">
+            <label for="setup-api-token">Paste the token</label>
+            <div class="setup-token-input"><input id="setup-api-token" name="token" type="password" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" autocapitalize="none" spellcheck="false" required maxlength="{{ token_max_length }}"><button class="setup-primary" type="submit">Add token</button></div>
+            <p id="setup-token-error" class="setup-error" role="alert" hidden></p>
+          </form></li>
+        </ol>
+      </div>
+      <div id="setup-token-status" role="status"></div>
+      <details id="setup-token-recovery" class="setup-token-recovery" hidden><summary>Choose a monitor with your agent</summary><div id="setup-token-candidates"></div></details>
+      <button class="setup-link" id="setup-history-retry" type="button" hidden>Retry history loading</button>
+    </section>
+    <p class="setup-token-later" id="setup-token-later">You can add a token later in Your home → Monitors.</p>
+    <footer class="setup-actions"><button class="setup-primary" id="setup-monitors-finish" type="button" hidden>Open Home Air</button></footer></section>
   <noscript><p>Setup needs JavaScript. Your existing settings are kept. <a href="/">Open Home Air</a> or run <code>./homeair setup</code> with your agent.</p></noscript>
 </main>
+<template id="setup-icon-indoor">{% include 'icon_one.svg' %}</template><template id="setup-icon-outdoor">{% include 'icon_openair.svg' %}</template>
 <script id="setup-state" type="application/json">{{ state|tojson }}</script>
 <script>var APP=JSON.parse(document.getElementById('setup-state').textContent);var PM_FINE=APP.limits.pm;var $=id=>document.getElementById(id);var apiUrl=path=>path;var onVisible=(element,callback)=>callback();</script>
-<script src="/static/home.js"></script><script src="/static/map.js"></script><script src="/static/onboarding.js"></script><script src="/static/onboarding-location.js"></script><script src="/static/onboarding-profiles.js"></script>
+<script src="/static/home.js"></script><script src="/static/map.js"></script><script src="/static/onboarding.js"></script><script src="/static/onboarding-location.js"></script><script src="/static/onboarding-profiles.js"></script><script src="/static/token-help.js"></script><script src="/static/onboarding-monitors.js"></script>
 </body></html>

@@ -37,8 +37,7 @@ const TZ = APP.place.timezone;
 const PM_FINE = APP.limits.pm, PM_HIGH = APP.limits.pm_high, CO2_OPEN = APP.limits.co2;
 const RH_LOW = APP.limits.rh_dry, RH_GOOD = APP.limits.rh_good, RH_DAMP = APP.limits.rh_damp;
 // Display scales, not the home's limits: the words on the monitor cards past the configured lines.
-const PM_RING_MAX = 55;          // µg/m³: the PM2.5 ring is full at this reading
-const CO2_EXCELLENT = 600, CO2_FAIR = 1000, CO2_POOR = 1500;   // ppm: the CO₂ card's words around the configured limit
+const PM_RING_MAX = MONITOR_PM_MAX;          // µg/m³: the PM2.5 ring is full at this reading
 const RH_OUT_DAMP = 80;          // %: outdoor humidity the outdoor card calls damp
 const LEGEND_OUT_W = 74;         // px (chart units): the History legend's Outdoor entry; Indoor moves into its place without it
 const RANGE_HOURS = { '1h': 1, '6h': 6, '24h': 24, '7d': 168 };
@@ -219,7 +218,7 @@ if ((APP.sources || {}).nearby === false || NO_PLACE) {
 const has = v => v !== null && v !== undefined && !Number.isNaN(v);
 const num = (v, d = 1) => has(v) ? Number(v).toFixed(d) : '—';
 // particle values: one decimal below 10 (3.9), whole numbers from 10 up (12, 148), so three digits fit the ring
-const pmNum = v => { if (!has(v)) return '—'; const r = Math.round(v * 10) / 10; return Math.abs(r) >= 10 ? String(Math.round(v)) : r.toFixed(1); };
+const pmNum = monitorPmText;
 // Temperature unit: the home's ([home] temp_unit, °F for a US home) unless the viewer picked one in the Weather menu, which is
 // kept on their device. Every reading arrives in °C.
 // sky.js uses these too (it loads after this file).
@@ -308,14 +307,8 @@ function reading(m, indoor) {
 
 // Production's card structure: PM2.5 hero, then CO₂ / temperature / humidity with bars and words,
 // then VOC / NOx / Wi-Fi, then the secondary particle readings.
-function co2Level(v) {
-  if (!has(v)) return { word: '', tone: 'muted' };
-  if (v <= CO2_EXCELLENT) return { word: 'Excellent', tone: 'good' };
-  if (v <= CO2_OPEN) return { word: 'Good', tone: 'good' };
-  if (v <= CO2_FAIR) return { word: 'Fair — open a window soon', tone: 'warn' };
-  if (v <= CO2_POOR) return { word: 'Poor — ventilate', tone: 'warn' };
-  return { word: 'Bad — ventilate now', tone: 'bad' };
-}
+function co2Level(v) { return monitorCo2Level(v, APP.limits); }
+
 function rhLevel(v, indoor) {
   if (!has(v)) return { word: '', tone: 'muted' };
   if (!indoor) return { word: v > RH_OUT_DAMP ? 'Damp outside' : 'Outside air', tone: 'muted' };
@@ -405,7 +398,7 @@ function monitorCard(m, indoor, ghost = false) {
         <div class="mc-hero-s">Fine particles · aim under ${PM_FINE} µg/m³</div></div>
     </div>
     <div class="mc-grid">
-      ${metric('CO₂', has(r.co2) ? Math.round(r.co2).toLocaleString() : '—', 'ppm', cl.tone === 'warn' || cl.tone === 'bad' ? TONE[cl.tone] : null, has(r.co2) ? bar(r.co2 / 2000 * 100, cl.tone === 'good' ? 'muted' : cl.tone) : '', cl.word, est)}
+      ${metric('CO₂', has(r.co2) ? Math.round(r.co2).toLocaleString() : '—', 'ppm', cl.tone === 'warn' || cl.tone === 'bad' ? TONE[cl.tone] : null, has(r.co2) ? bar(monitorBarPercent('co2', r.co2), cl.tone === 'good' ? 'muted' : cl.tone) : '', cl.word, est)}
       ${metric('Temp', tBig, '°' + tempUnit(), tl.tone === 'warn' ? TONE.warn : null, has(r.t) ? tempScale(r.t, other.t, indoor) : '', has(r.t) ? `${tl.word} · ${tAlt}` : '', est && !has(r.t))}
       ${metric('Humidity', has(r.rh) ? Math.round(r.rh) : '—', '%', indoor && hl.tone === 'warn' ? TONE.warn : null, has(r.rh) ? bar(r.rh, indoor && hl.tone === 'warn' ? 'warn' : 'muted') : '', hl.word, est && !has(r.rh))}
     </div>
@@ -997,6 +990,8 @@ function readPayload() {
   const i = reading(state.indoor, true), o = reading(state.outdoor, false);
   return {
     format: 'read',
+    empty_home: APP.state === 'empty',
+    expiry_updates: true,
     indoor_pm25: i.pm, indoor_co2: i.co2, indoor_humidity: i.rh, indoor_temp_c: i.t,
     outdoor_pm25: o.pm, outdoor_humidity: o.rh, outdoor_temp_c: o.t,
     indoor_location_id: state.indoor ? state.indoor.locationId : null,
@@ -1011,18 +1006,21 @@ function readKey(p) {
 }
 
 function summaryExpired(read) {
+  SummaryCard.advanceRead(read, appNow());
   return !SummaryCard.summaryCurrent(read?.summary, APP, appNow());
 }
 
 function armSummaryExpiry(read) {
   clearTimeout(summaryExpiryTimer);
-  if (!read.summary?.valid_until || read.summary.expired) return;
+  SummaryCard.advanceRead(read, appNow());
+  if (!read.summary?.valid_until || read.summary.expired || read.summary.empty_home) return;
   const expire = () => {
     if (state.read !== read) return;
-    const aged = { ...read.summary, items: [], all_clear: false, expired: true,
-      profiles: (read.summary.profiles || []).map(person => ({ ...person, ok: null, state: 'No current reading', why: 'Refresh to check the current air.' })) };
+    SummaryCard.advanceRead(read, appNow());
     shownSkySummary = null;
-    SummaryCard.renderSummary($('summary'), aged, appNow(), SUMMARY_OPTS()); syncSkyAir();
+    store.set({ at:Date.now(), read });
+    SummaryCard.renderSummary($('summary'), read.summary, appNow(), SUMMARY_OPTS()); syncSkyAir();
+    armSummaryExpiry(read);
   };
   const remaining = Date.parse(read.summary.valid_until) - +appNow();
   if (remaining <= 0) expire(); else summaryExpiryTimer = setTimeout(expire, remaining);
@@ -1040,6 +1038,7 @@ const SUMMARY_OPTS = () => ({ label: false, profilesEl: $('s-profiles') });
 const summaryPopOpen = () => !!document.querySelector('#summary details[open], #s-profiles details[open]');
 
 function renderRead(r, stale, why) {
+  SummaryCard.advanceRead(r, appNow());
   shownSig = readSig(r);
   redrawEstimate();   // an estimate's PM2.5 now comes with the summary
   // the card is drawn by static/summary.js from the rules' summary; an earlier read without one keeps what's shown
@@ -1193,10 +1192,7 @@ function waitForHome() {
 function showNoToken() {
   bootRead = null;
   // "Show me where": the picture opens larger in a dialog on this page (never in another app); Esc or Close shuts it
-  const big = document.querySelector('.token-help-big');
-  document.querySelector('.token-help-zoom')?.addEventListener('click', () => big?.showModal());
-  big?.querySelector('.token-help-close')?.addEventListener('click', () => big.close());
-  big?.addEventListener('click', e => { if (e.target === big) big.close(); });
+  TokenHelp.bind();
   document.body.classList.add('no-token');
   $('no-token').hidden = false;
   setBusy(false);
@@ -1218,7 +1214,7 @@ const refreshOnce = singleFlight(async ({ manual = false, busy = false } = {}) =
       forceNext = manual;
       const nbP = SRC_ON.nearby === false ? Promise.resolve(null) : getJSON('/api/neighborhood').catch(() => null);   // the slowest source; the rest doesn't wait for it
       const [current, ctx] = await Promise.all([getJSON('/api/current').catch(() => null), getJSON('/api/context').catch(() => null)]);
-      if (current && current.state === 'no_token') { showNoToken(); return; }
+      if (current && current.state === 'no_token' && APP.state !== 'empty') { showNoToken(); return; }
       skyReadingsAvailable = !!current && !current._offline;
       state.ctx = ctx;
       // the home's own entries (home.js pickEntries): none for a monitor it doesn't have; an indoor-only home's source
@@ -1264,7 +1260,7 @@ $('ranges').addEventListener('click', e => {
 $('read-refresh').addEventListener('click', () => refresh({ manual: true }));
 
 // Show the last summary at once. Offline, any age will do; online, only a recent one.
-const cached = store.get();
+const cached = APP.state === 'empty' ? null : store.get();
 // The saved summary waits for the monitors' readings (usually < 0.5 s), so the whole card, CO₂ bars included,
 // animates in together. At most 1.5 s; offline it shows at once.
 let bootRead = null;
@@ -1359,7 +1355,7 @@ function setTempUnit(u) {
   if (!changed) return;
   if (state.indoor || state.outdoor) $('monitors').innerHTML = monitorsHTML();
   if (state.ctx) renderContext(state.ctx);   // the weather card and the neighborhood table
-  if (state.read && state.read.summary) SummaryCard.renderSummary($('summary'), state.read.summary, appNow(), SUMMARY_OPTS());   // its chart's hours
+  if (state.read && state.read.summary) { armSummaryExpiry(state.read); SummaryCard.renderSummary($('summary'), state.read.summary, appNow(), SUMMARY_OPTS()); }   // its chart's hours
   else if (state.neighbors.length) renderNeighborhood();
   if (typeof SKY !== 'undefined' && SKY) SKY.units();   // the weather line in the header
 }

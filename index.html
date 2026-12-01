@@ -81,9 +81,10 @@
         </span>
         <svg class="i fold" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </summary>
-      <div class="blocks" role="dialog" aria-label="Home: profiles and sources">
-      <div class="pop-head"><div><b>Home</b><span><a class="addr" data-app="map-home" href="" target="_blank" rel="noopener" title="Open on the AirGradient public map"></a></span></div>
+      <div class="blocks" role="dialog" aria-label="Your home: profiles and sources">
+      <div class="pop-head"><div><b>Your home</b><span><a class="addr" data-app="map-home" href="" target="_blank" rel="noopener" title="Open on the AirGradient public map"></a></span></div>
         <button type="button" class="pop-close" id="view-close" aria-label="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+        <nav class="home-setup" aria-label="Your home settings"><a href="/setup?step=location&amp;return=home">Location</a><a href="/setup?step=profiles&amp;return=home">Profiles</a><a href="/setup?step=monitors&amp;return=home">Monitors</a></nav><p class="home-agent"><a href="https://github.com/sguyon/homeair/blob/main/docs/agents.md" target="_blank" rel="noopener">Ask your AI assistant <span aria-hidden="true">›</span></a></p>
         <section class="pg"><h4 data-app="profiles-heading">Profiles</h4>
           <div class="view profiles">
 
@@ -140,7 +141,7 @@
 
   <div class="chart-bar sky-heading-row"><span data-sky-heading>History</span><div class="seg" id="ranges" role="radiogroup" aria-label="Chart range"><button type="button" role="radio" aria-checked="true" class="on" data-range="1h">1 h</button><button type="button" role="radio" aria-checked="false" data-range="6h">6 h</button><button type="button" role="radio" aria-checked="false" data-range="24h">24 h</button><button type="button" role="radio" aria-checked="false" data-range="7d">7 d</button></div></div>
   <p class="hist-est" id="hist-est" hidden>Outdoor PM2.5 here is an estimate and isn't kept for History.</p>
-  <p class="hist-est" id="hist-since" hidden>Recording since <span id="hist-since-at"></span>. To add the days before, <a href="/connect">connect your AirGradient Dashboard</a>.</p>   <!-- a home read on the Wi-Fi with no token: its history starts when Home Air began reading (app.js loadCharts) -->
+  <p class="hist-est" id="hist-since" hidden>Recording since <span id="hist-since-at"></span>. <a href="/setup?step=monitors&amp;return=home">Add earlier readings</a>.</p>   <!-- local history starts when Home Air began reading -->
   <article class="card hist-off" id="hist-none" hidden></article>   <!-- a public monitor with no history: app.js fills it (home.js noHistoryHTML) -->
   <div class="grid2" id="hist-charts">
     <article class="card">
@@ -181,6 +182,7 @@
 <script src="/static/home.js"></script>
 <script src="/static/picker.js"></script>
 <script src="/static/alerts.js"></script>
+<script src="/static/token-help.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/sky-glass.js"></script>
 <script src="/static/sky-wet.js"></script>

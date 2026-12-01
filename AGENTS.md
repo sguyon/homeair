@@ -12,7 +12,7 @@ If `internal/AGENTS.local.md` exists, read it: it holds the maintainer's private
 
 ## Change your home
 
-What the owner asks their agent ("my dad has asthma and lives with us now", "make the CO₂ line stricter", "we got a dehumidifier", "switch to Fahrenheit") is a change to `config.toml`. The skill `skills/home-air-quality` sends agents here. "Set up my home in Home Air" is different: the questions in [SETUP.md](SETUP.md#4-your-home), step 4.
+What the owner asks their agent ("my dad has asthma and lives with us now", "make the CO₂ line stricter", "we got a dehumidifier", "switch to Fahrenheit") is a change to `config.toml`. The skill `skills/home-air-quality` sends agents here. "Set up my home in Home Air" is different: follow [SETUP.md](SETUP.md). The browser handles Location, Profiles and Monitors; do not repeat those forms in chat.
 
 1. **Plan, then wait for a yes.** `./homeair settings show [section]` prints the current value (from `config.toml` only; `show place` for the coordinates). Say in plain words what it is now, what it becomes and what the page will do differently. One change at a time, even when the owner asks for two or says yes to both: each change gets its own plan, backup, edit, check and report, one after the other.
 2. **Back up:** `./homeair settings backup` (prints the backup's path: keep it for the undo; keeps the 5 newest).
@@ -45,7 +45,7 @@ If the maintainer's private rules (`internal/AGENTS.local.md`) list services, up
 
 The setup (`SETUP.md`, `scripts/setup.py`, the token page) is a stranger's first contact with the app: keep it as short and automatic as it can be.
 
-- No new questions. The first look (`./homeair setup`) asks nothing; the questions about the home are the ones in SETUP.md's step 4, each with a default and a question tool where the agent has one. Find any other answer from the account, the location or a default; fold anything the user must know into a message they already get (the token step says what's needed, so "I don't have a monitor" is an answer, not an extra question).
+- No new questions. `./homeair setup` asks nothing and opens the browser flow for a new or unfinished home. The page saves Location, Profiles and Monitors directly; agents do not repeat these answers in chat. Keep the documented CLI fallback and the separate agent-skill offer. Find other answers from the account, the location or a default.
 - One way to do each step; a fallback only where the main way can't work (Docker, a home server, Railway).
 - Each option or branch has to be tested and maintained: prefer removing a failure point to documenting it.
 - Make the next action obvious: name the button, link or command, and say what happens after it.
@@ -67,6 +67,7 @@ The setup (`SETUP.md`, `scripts/setup.py`, the token page) is a stranger's first
 Start with the [code map](docs/architecture.md) to find the owning module and its first test.
 
 - `server.py`: the Flask app, its routes and page, config loading and startup.
+- `onboarding.py`: pure setup state/projections, allowlisted owner-only progress and profile/equipment edits; `place_lookup.py` owns bounded Photon search and rounded reverse/timezone lookup. `templates/onboarding.html` and `static/onboarding*.js/css` own the focused Location → Profiles → Monitors UI. Config/token writes stay in `server.py` with the existing local guards and file helpers; `static/token-help.js` and `templates/token_instructions.html` share the existing screenshot guide with `/connect`.
 - `token_setup.py`: local token entry guards (this computer, an address typed as localhost, 127.0.0.1 or [::1] with the app's port, no proxy or tunnel, not in a container or on a hosted copy), the browser cookie the page sets, one-use form values and rate limit; `templates/token_card.html` is the card.
 - `sources.py`: the outside sources, monitor history, outdoor source for indoor-only homes, and their shared cache. It also owns the read order for each monitor, in one place (`home_rows`): the Wi-Fi reading when it is under 90 s old, else the cloud's row when there's a token, else the last stored reading marked stale (`via`: `local`, `cloud` or `stale`; `/health` names each monitor's source by kind). `start_fill` fills the store's gaps from the cloud (7 days, one call per monitor) at start, when a token is saved and when reads resume after a long gap.
 - `localnet.py`: monitors on the Wi-Fi. `discover` finds them by mDNS (`zeroconf`, IPv4 only, 3 s at most; never in a container or on a hosted copy), `read_current` reads one (2 s to connect, 2 s to read, 16 KB cap, no redirects, own-network addresses and a matching serial only), the mapper turns its reply into the cloud row's shape, and the `Poller` reads each monitor every 60 s on a background thread whenever the app runs, browses again after 3 failures in a row and pauses a monitor it can't find for 10 min. It browses once at start too: `/health`'s `also_found` lists the other monitors found by kind (the serial's last 4 and the model, never an address). Calls count in the `ag_local` budget. `AIRGRADIENT_LOCAL_FOUND` (a JSON file of simulated monitors) is for tests and `scripts/fake_airgradient.py`.

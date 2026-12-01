@@ -104,6 +104,14 @@ class HistoryStore:
         with self._lock:
             return self._db.execute("SELECT 1 FROM readings WHERE serial=? LIMIT 1", (serial.lower(),)).fetchone() is not None
 
+    def coverage(self, serial, since, until):
+        """Stored observation count and extent; not a claim that every interval is covered."""
+        with self._lock:
+            count, first, last = self._db.execute(
+                'SELECT COUNT(*), MIN(ts), MAX(ts) FROM readings WHERE serial=? AND ts>=? AND ts<=?',
+                (serial.lower(), _key(since), _key(until))).fetchone()
+        return {'count':count, 'from':first, 'to':last}
+
     def gaps(self, serial: str, since: datetime, until: datetime, longer_than=GAP) -> list[tuple[datetime, datetime]]:
         """Holes longer than `longer_than` between since and until, edges included: (where the rows before it stop
         covering, the start of the next row). A cloud row covers its 5 minutes (CLOUD_ROW), a local row its instant."""

@@ -182,6 +182,18 @@ def test_summary_keeps_temperature_visible_and_reconciles_window_conflicts():
         next(p for p in inside["profiles"] if p["id"] == "asthma")["state"]
         == "Particles high indoors"
     )
+    measured=observation(17,4,id=7002,via='cloud')
+    from dataclasses import replace
+    two=replace(cfg,place=replace(cfg.place,outdoor='Porch',outdoor_id=7002))
+    both=card(two,observation(17,19),outdoor=measured)
+    particle=next(item for item in both['items'] if item['id']=='indoor_pm')
+    assert particle['action']['text']=='Reduce indoor particle sources'
+    assert particle['why'].count('warm the room')==1
+    for reason in ('rain','traffic'):
+        import indoor_rules
+        warm=indoor_rules.evaluate(two,observation(29),measured,NOW,window_veto=reason)
+        why=warm['items'][0]['why']
+        assert reason in why.lower() and 'smoke, particles or pollen' not in why
 
 
 @pytest.mark.parametrize(

@@ -4,10 +4,13 @@
   const STEPS = ['location', 'profiles', 'monitors'];
   const state = APP;
   const params = new URLSearchParams(location.search);
-  const returnTo = ['home', 'profiles', 'monitors'].includes(params.get('return')) ? params.get('return') : null;
+  let returnTo = ['home', 'profiles', 'monitors'].includes(params.get('return')) ? params.get('return') : null;
   let step = STEPS.includes(params.get('step')) ? params.get('step') : state.progress.last_step || 'location';
   let navigation = false;
   const S = window.HomeAirSetup = { state, returnTo, step, pendingSave: null, conflict: false };
+  let writes = Promise.resolve(); // visit metadata and forms share one-use values; send them in order
+  S.waitForWrites = () => writes;
+  const setReturn = target => { returnTo = S.returnTo = target; $('setup-skip').textContent = target ? 'Cancel' : 'Skip'; };
 
   S.notice = message => {
     const node = $('setup-notice'); node.hidden = !message; node.textContent = message || '';
@@ -16,7 +19,18 @@
       reload.textContent = ' Reload saved choices'; node.append(reload);
     }
   };
-  S.post = async (action, values) => {
+  S.applyResult = result => {
+    if (result.revision && result.revision !== state.revision && !result._private_point && state._private_point) {
+      delete state._private_point; state._point_needs_reload = true;
+    }
+    if (result._private_point) state._point_needs_reload = false;
+    Object.assign(state, result);
+    if (state.limits) PM_FINE = state.limits.pm;
+    S.progress();
+    if (result.notice) S.notice(result.notice);
+  };
+  async function post(action, values) {
+    if (S.conflict) throw new Error('Reload to review the saved choices.');
     let response, result;
     try {
       response = await fetch('/api/onboarding/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -28,11 +42,17 @@
       if (response.status === 409) { S.conflict = true; S.notice('Settings changed in another tab or command. Reload to review them before saving again.'); }
       const error = new Error(result.error || 'The change could not be saved. Try again.'); error.status = response.status; throw error;
     }
-    Object.assign(state, result);
-    if (state.limits) PM_FINE = state.limits.pm;
-    S.progress();
-    if (result.notice) S.notice(result.notice);
+    if (action === 'progress' && result.revision !== state.revision) {
+      S.conflict = true; S.notice('Settings changed in another tab or command. Reload to review them before saving again.');
+      throw new Error('Reload to review the saved choices.');
+    }
+    S.applyResult(result);
     return result;
+  }
+  S.post = (action, values) => {
+    const task = writes.then(() => post(action, values));
+    writes = task.catch(() => {});
+    return task;
   };
   S.progress = () => {
     document.querySelectorAll('.setup-progress li').forEach(node => {
@@ -42,18 +62,18 @@
       if (current) button.setAttribute('aria-current', 'step'); else button.removeAttribute('aria-current');
     });
   };
-  S.go = async (next, { focus = true, remember = true } = {}) => {
+  S.go = async (next, { focus = true, remember = true, push = true } = {}) => {
     if (!STEPS.includes(next)) return;
     S.location?.leave(); S.monitors?.leave();
     step = S.step = next;
     document.querySelectorAll('.setup-step').forEach(node => { node.hidden = node.id !== 'step-' + next; });
     document.body.dataset.step = next;
     const query = new URLSearchParams({ step: next }); if (returnTo) query.set('return', returnTo);
-    history.replaceState(null, '', '/setup?' + query);
+    history[push ? 'pushState' : 'replaceState'](null, '', '/setup?' + query);
     S.progress();
     S.location?.enter(next); S.profiles?.enter(next); S.monitors?.enter(next);
     if (focus) { window.scrollTo({ top: 0, behavior: 'instant' }); $('step-' + next).querySelector('h1').focus({ preventScroll: true }); }
-    if (remember && state.capabilities.edit && !S.pendingSave) {
+    if (remember && state.capabilities.edit) {
       try { await S.post('progress', { step: next, action: 'visit' }); } catch (_) { /* Settings are authoritative; navigation still works. */ }
     }
   };
@@ -63,7 +83,11 @@
     }
     location.assign('/');
   };
-  S.afterSave = next => navigation ? Promise.resolve() : returnTo === 'home' ? location.assign('/') : S.go(returnTo || next);
+  function returnFromEdit() {
+    const target = returnTo; setReturn(null);
+    return target === 'home' ? location.assign('/') : S.go(target, { push:false });
+  }
+  S.afterSave = next => navigation ? Promise.resolve() : returnTo ? returnFromEdit() : S.go(next);
 
   async function skip() {
     if (navigation) return;
@@ -71,7 +95,7 @@
     try {
       if (S.pendingSave) { S.notice('Finishing the saved change…'); try { await S.pendingSave; } catch (_) {} }
       S.location?.leave();
-      if (returnTo) { if (returnTo === 'home') location.assign('/'); else await S.go(returnTo); return; }
+      if (returnTo) { await returnFromEdit(); return; }
       if (state.capabilities.edit) {
         try { await S.post('progress', { step, action: 'skip' }); } catch (_) { /* An expired optional form must not trap the person in setup. */ }
       }
@@ -80,16 +104,23 @@
   }
   document.addEventListener('DOMContentLoaded', () => {
     $('setup-skip').addEventListener('click', skip);
-    if (returnTo) $('setup-skip').textContent = 'Cancel';
+    setReturn(returnTo);
     document.querySelectorAll('[data-open-step]').forEach(button => button.addEventListener('click', async () => {
       if (S.pendingSave) return;
-      await S.go(button.dataset.openStep);
+      const target = button.dataset.openStep;
+      if (target === step) return;
+      if (!returnTo && STEPS.indexOf(target) < STEPS.indexOf(step)) setReturn(step);
+      await S.go(target);
     }));
     S.location?.init(); S.monitors?.init(); S.renderProfiles?.();
-    S.go(step, { focus: false, remember: false });
-    window.addEventListener('popstate', () => {
-      const requested = new URLSearchParams(location.search).get('step');
-      if (STEPS.includes(requested)) S.go(requested, { remember: false });
+    S.go(step, { focus: false, remember: false, push:false });
+    window.addEventListener('popstate', async () => {
+      const query = new URLSearchParams(location.search), requested = query.get('step'), target = query.get('return');
+      navigation = true;
+      if (S.pendingSave) try { await S.pendingSave; } catch (_) {}
+      navigation = false;
+      setReturn(['home', 'profiles', 'monitors'].includes(target) ? target : null);
+      if (STEPS.includes(requested)) S.go(requested, { push:false });
     });
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', event => {
       let saved; try { saved = localStorage.getItem('aq-theme'); } catch (_) {}
