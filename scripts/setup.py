@@ -420,6 +420,8 @@ def temp_unit(place):
 
 def build_config(place, monitors, profiles, outdoor):
     values = {"name": place.name, "lat": place.lat, "lon": place.lon, "timezone": place.timezone}
+    if place.country:
+        values["country"] = place.country
     for kind, row in monitors.items():
         values[kind] = publicmap.plain_text(row.get("locationName") or kind)
         values[kind + "_id"] = row["locationId"]
@@ -463,7 +465,7 @@ def update_config(old, place, monitors, profiles, outdoor, profiles_asked):
         values["region"] = place.region
     text = config.set_keys(old, "place", values)
     kept = kept_monitor_keys(old, monitors)
-    drop = {"place": {k: None for k in ("pollen_zip", "region") if k not in values}}
+    drop = {"place": {"country": place.country, **{k: None for k in ("pollen_zip", "region") if k not in values}}}
     for kind in KINDS:
         if kind in monitors:
             drop[kind] = {f"{kind}_serial": None, f"{kind}_host": None, **kept.get(kind, {})}
@@ -607,12 +609,27 @@ def exact_place(place):
         return None
 
 
-def find_roads_step(path, previous):
+def clear_moved_roads(text, previous, place):
+    """Never save automatic settings for the old address together with a new address."""
+    coords = round(place.lat, EXACT_DECIMALS), round(place.lon, EXACT_DECIMALS)
+    if exact_place(previous) != coords or (previous.get("country") and previous["country"] != place.country):
+        return config.set_auto_roads(text, [])
+    return text
+
+
+def find_roads_step(path, previous, country=None, env=os.environ, package_index=None):
     """The home's roads, found from the exact place in config.toml and written there (road_data.setup_roads), and the
     lines that say what was found. No question, and the exit code never depends on it: a failure is a line."""
     try:
-        res = road_data.setup_roads(path, previous, get=requests.get)
+        local = token_setup.local_machine(env)
+        res = road_data.setup_roads(path, previous, get=requests.get, country=country,
+                                   tile_catalog=package_index if local else None)
+        if package_index is not None and not country:
+            return ["Roads: no country was found for the place, so the local archive was not used.", *res.lines]
     except Exception:  # the roads are an extra: they never stop setup
+        road_data.record_outcome(road_data.data_dir(path, create=False), road_data.TILES_UNAVAILABLE)
+        if country and country != "US":
+            return ["Roads: the local road data is unavailable."]
         return ["Roads: couldn't get the road data; Home Air on this computer tries again at its next start, at most once a day."]
     return res.lines
 
@@ -765,14 +782,19 @@ def setup(args, env, root):
     else:   # a config.toml that reads: updated in place, so the owner's roads, limits, profiles and comments stay
         text = update_config(old, place, monitors, profiles, outdoor, args.profiles is not None)
         profiles = [k for k, v in (tomllib.loads(text).get("profiles") or {}).items() if v is True]
+    if old is not None and _reads(old):
+        text = clear_moved_roads(text, parsed_place(old), place)
     cfg = load_config({"CONFIG_TOML": text}, root)
     if old != text:
         if old is not None:
             backup = config.backup_config(path)
             print(f"Saved the previous config at {backup}")
-        path.write_text(text, encoding="utf-8")
-    print(f"Home: {place.name}, {place.lat}, {place.lon}; timezone {place.timezone}")
-    print("\n".join(find_roads_step(path, previous)))
+            config.replace_text(path, text)
+        else:
+            path.write_text(text, encoding="utf-8")
+    print(f"Home: {place.name}; timezone {place.timezone}")
+    print("\n".join(find_roads_step(path, previous, place.country, env,
+                                   getattr(args, "road_package_index", None))))
     print(f"Who lives here: {', '.join(profiles) or 'none'}")
     print(f"Temperatures in °{cfg.temp_unit}" + (" (a US home)" if cfg.temp_unit == "F" else "") + ": change [home] temp_unit in config.toml to switch")
     if outdoor is not None:
@@ -813,12 +835,14 @@ def set_home(args, profiles, env, root):
         if place.region:
             values["region"] = place.region
         text = config.set_keys(text, "place", values)
+        text = config.set_monitor_keys(text, {"place": {"country": place.country}})
         if not (current.get("outdoor_serial") or current.get("outdoor_id")):   # no outdoor monitor: the outdoor source, once
             text = config.set_keys(text, "sources", {"outdoor_from": outdoor_source(place)})
         if place.country and place.country != "US":
             text = config.set_keys(text, "sources", {"smoke": False})
         if "temp_unit" not in (tomllib.loads(old).get("home") or {}):
             text = config.set_keys(text, "home", {"temp_unit": temp_unit(place)})
+        text = clear_moved_roads(text, current, place)
     load_config({"CONFIG_TOML": text}, root)   # a bad value stops here, before the file changes
     if text != old:
         backup = config.backup_config(path)
@@ -827,7 +851,8 @@ def set_home(args, profiles, env, root):
     if place is not None:
         print(f"Home: {place.name}; timezone {place.timezone}. The exact location stays in config.toml on this computer; "
               "what is sent for weather and pollen, and what the page shows, is rounded to about 1 km.")
-        print("\n".join(find_roads_step(path, exact_place(current))))
+        print("\n".join(find_roads_step(path, exact_place(current), place.country, env,
+                                       getattr(args, "road_package_index", None))))
     if args.profiles is not None:
         print(f"Who lives here: {', '.join(profiles) or 'none'}")
     print(f"Settings: {path}")
@@ -1588,6 +1613,8 @@ def parser():
     ap.add_argument("--name", help="a correction to the area's name")
     ap.add_argument("--lat", type=float, help="latitude, together with --lon")
     ap.add_argument("--lon", type=float, help="longitude, together with --lat")
+    ap.add_argument("--road-package-index", type=Path, metavar="JSON",
+                    help="use a trusted local prepared road index with --address or --lat/--lon")
     ap.add_argument("--zip", help="a correction to a US ZIP code")
     ap.add_argument("--region", help="a correction to the city or region")
     ap.add_argument("--timezone", help="a correction using an IANA timezone name")
@@ -1646,6 +1673,8 @@ def main(argv, env, root=ROOT):
             return skill_url(args.url, root) if args.url and args.agent == "on" and not code else code
         if args.live is not None:
             return live(args.live or f"http://localhost:{started_port(env, root)}", env, root, wait=LIVE_RETRY_SECONDS)
+        if args.road_package_index is not None and not args.address and args.lat is None and args.lon is None:
+            raise SetupError("--road-package-index needs --address or both --lat and --lon so setup can find the country.", 2)
         if not args.address and args.lat is None and args.lon is None and args.profiles is None:
             return one_run(env, root)
         return setup(args, env, root)

@@ -14,7 +14,8 @@ var NBMAP = (() => {
   // the shown monitor's label: "You", or "This monitor" on a public monitor's page (not on an unknown monitor's, {id, error},
   // which shows the default sample instead)
   const YOU = selfWords(!!(APP.public && !APP.public.error)).map;
-  // Routes stay in config order; only roads with `on` are drawn. Context decides which plumes reach home.
+  // Every listed road has visible geometry; `on` controls the stronger line and exhaust only.
+  // Keep config order so a name in Around you and its map route always refer to the same road.
   const roadList = () => APP.public && !APP.public.error ? [] : APP.roads || (APP.road ? [{ ...APP.road, on: true }] : []);
   const routeKey = (road, i) => `${i}:${road.key || road.name}`;
   const routes = new Map();
@@ -71,7 +72,7 @@ var NBMAP = (() => {
   async function loadRoutes() {
     await Promise.all(roadList().map(async (road, i) => {
       const key = routeKey(road, i);
-      if (!road.on || routes.has(key)) return;
+      if (routes.has(key)) return;
       try {
         const response = await fetch(apiUrl(`/api/road/route?i=${i}`));
         if (!response.ok) return;
@@ -83,9 +84,9 @@ var NBMAP = (() => {
     }));
   }
   function roadFeatures() {
-    return fc(roadList().flatMap((road, i) => road.on ? (routes.get(routeKey(road, i)) || []).map(line => ({
-      type: 'Feature', properties: { name: road.name.replace(/^the /, '') }, geometry: { type: 'LineString', coordinates: line }
-    })) : []));
+    return fc(roadList().flatMap((road, i) => (routes.get(routeKey(road, i)) || []).map(line => ({
+      type: 'Feature', properties: { name: road.name.replace(/^the /, ''), followed: !!road.on }, geometry: { type: 'LineString', coordinates: line }
+    }))));
   }
   // Paint every followed road's plume into one canvas, placed on the map as an image: overlapping pieces of a road (two
   // carriageways, clipped ways) never stack into darker stripes, and the edge is soft. Painted again only when the wind,
@@ -163,7 +164,10 @@ var NBMAP = (() => {
     map.addLayer({ id: 'plume', type: 'raster', source: 'plume', paint: { 'raster-fade-duration': 0 } }, firstLabel && firstLabel.id);
     map.addSource('bqe', { type: 'geojson', data: roadFeatures() });   // empty road sources let switches update the lines without rebuilding the map
     map.addLayer({ id: 'bqe-case', type: 'line', source: 'bqe', paint: { 'line-color': halo, 'line-width': 8 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
-    map.addLayer({ id: 'bqe', type: 'line', source: 'bqe', paint: { 'line-color': css('--muted'), 'line-width': 4 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
+    map.addLayer({ id: 'roads-listed', type: 'line', source: 'bqe', filter: ['==', ['get', 'followed'], false],
+      paint: { 'line-color': css('--soft'), 'line-width': 2.5, 'line-dasharray': [2, 2] }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
+    map.addLayer({ id: 'bqe', type: 'line', source: 'bqe', filter: ['==', ['get', 'followed'], true],
+      paint: { 'line-color': css('--accent'), 'line-width': 4 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
     map.addSource('mons', { type: 'geojson', data: monitors() });
     map.addLayer({ id: 'mons', type: 'circle', source: 'mons', paint: {
       'circle-radius': ['+', 6, ['min', 10, ['*', ['get', 'pm'], .9]]],

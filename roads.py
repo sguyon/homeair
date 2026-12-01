@@ -245,6 +245,8 @@ def find_roads(lat: float, lon: float, data: RoadFile) -> list[Found]:
                 g["cls"] = p["c"]
             if near_d < g["d"]:
                 g["d"], g["pt"] = near_d, near_pt
+                traffic = p.get("traffic")
+                g["traffic"] = traffic if isinstance(traffic, dict) else {}
     cands = []
     for key, g in groups.items():
         if g["cls"] is None:
@@ -259,7 +261,8 @@ def find_roads(lat: float, lon: float, data: RoadFile) -> list[Found]:
             kind="highway" if g["cls"] in HIGHWAY_CLASSES else "main road", cls=g["cls"], tier=tier,
             band=_band(tier, g["d"]), side=side_name(bearing_deg(*g["pt"])),
             toward=arc(near_b), toward_calm=arc(calm_b) or (0, 360),
-            aadt=meta.get("aadt"), trucks_pct=meta.get("trucks_pct"), followed=False,
+            aadt=g["traffic"].get("aadt", meta.get("aadt")),
+            trucks_pct=g["traffic"].get("trucks_pct", meta.get("trucks_pct")), followed=False,
             slow=slow_near(meta, to_xy))))
     cands.sort(key=lambda c: c[:4])
     out, followed = [], 0

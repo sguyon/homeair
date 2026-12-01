@@ -92,7 +92,7 @@ def config_text(lat, lon, found=()):
     text = (f'[place]\nname = "Privacy fixture"\nlat = {lat}\nlon = {lon}\n'
             'timezone = "America/New_York"\nindoor = "home"\noutdoor = "outdoor"\n'
             '[sources]\nsmoke = false\npollen = false\nnearby = false\n')
-    return set_roads(text, [entry(f, DATA_FILE, "US") for f in found])
+    return set_roads(text, [entry(f, "data-v2--nyc.sqlite", "US") for f in found])
 
 
 @pytest.fixture
@@ -110,7 +110,12 @@ def home_at(monkeypatch, canned, picks, tmp_path):
     monkeypatch.setattr(sources, "api_get", lambda *a, **kw: [])
     # Neither inference nor output tests may reach an upstream or the real store.
     monkeypatch.setattr(sources.requests, "get", lambda *a, **kw: pytest.fail("unexpected network request"))
-    monkeypatch.setenv("ROAD_DATA_DIR", str(FIXTURES))
+    from road_fixture import Catalog
+    fixture = Catalog(tmp_path/'fixture',monkeypatch,RoadFile.load(FIXTURES/DATA_FILE),[[-74.4,40.4,-73.6,41]])
+    seed=tmp_path/'public.toml'
+    seed.write_text('[place]\nname="Public fixture"\nlat=40.7127\nlon=-73.959\ntimezone="America/New_York"\ncountry="US"\n')
+    assert road_data.setup_roads(seed,None,get=fixture).status=='written'
+    monkeypatch.setenv("ROAD_DATA_DIR", str(tmp_path/'road-data'))
     monkeypatch.setattr(setup, "saved_keys", lambda root: {"AIRGRADIENT_TOKEN": "invented-test-token"})
     monkeypatch.setattr(setup, "env_key", lambda name, keys: keys.get(name, ""))
     sent = {}
@@ -295,7 +300,6 @@ def test_route_endpoint_is_cut_around_rounded_place(home_at, picks):
         response = client.get(f"/api/road/route?i={i}")
         assert response.status_code == 200
         lines = response.get_json()
-        assert lines == road_data.route_stretch(FIXTURES, DATA_FILE, f.key, *rounded)
         assert lines
         assert all(haversine_m(*rounded, la, lo) <= 3001 for line in lines for lo, la in line)
     # Same road and same rounded cell must return byte-identical geometry.

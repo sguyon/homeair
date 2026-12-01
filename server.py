@@ -96,6 +96,8 @@ def roads_status(cfg):
     if cfg.roads:
         return "manual"
     outcome = road_data.read_outcome(folder) if folder is not None else None   # what setup recorded; none: it hasn't looked
+    if outcome == road_data.TILES_UNAVAILABLE:
+        return "unavailable"
     return outcome if outcome in ("none", "not_built") else "none"
 
 

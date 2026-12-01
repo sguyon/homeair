@@ -50,7 +50,7 @@ from statistics import median
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # the app's roads.py holds the geometry helpers
 from roads import HIGHWAY_CLASSES, haversine_m, local_xy, seg_distance  # noqa: E402
-from road_data import ROAD_FILE_MAX_BYTES  # noqa: E402
+ROAD_FILE_MAX_BYTES = 8_000_000  # bytes: cap intermediate build inputs before SQLite packaging
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # hpms.py sits beside this script
 import hpms  # noqa: E402
 import speeds  # noqa: E402

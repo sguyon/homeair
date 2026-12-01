@@ -13,7 +13,6 @@ from types import SimpleNamespace
 import pytest
 
 from roads import RoadFile
-from road_data import metro_for
 from road_timing import busy_windows
 from config import load_config
 
@@ -31,41 +30,6 @@ HPMS_FIXTURE = ROOT / "tests/fixtures/roads/hpms2024.zip"
 def synthetic_hpms_pin(monkeypatch):
     monkeypatch.setattr(hpms, "HPMS_FILE_BYTES", HPMS_FIXTURE.stat().st_size)
     monkeypatch.setattr(hpms, "HPMS_FILE_SHA256", hashlib.sha256(HPMS_FIXTURE.read_bytes()).hexdigest())
-
-
-@pytest.mark.parametrize("measured,counted", [(1, 2), ("measured", "counted")])
-def test_setup_core_selection_priority_edges_and_longitude(measured, counted):
-    # Put broad/lower-priority cores first: index order must not pick the file.
-    entries = [
-        {"id": "block", "kind": "block", "level": counted, "box": [-76, 40, -72, 42]},
-        {"id": "nyc-outer", "kind": "metro", "level": counted, "box": [-75, 40, -73, 42]},
-        {"id": "overlap-z", "kind": "metro", "level": counted, "box": [-74.5, 40, -73, 42]},
-        {"id": "overlap-a", "kind": "metro", "level": counted, "box": [-74.5, 40, -73, 42]},
-        {"id": "nyc", "level": measured, "box": [-74.4, 40.4, -73.6, 41]},
-        {"id": "block-small-z", "kind": "block", "level": counted, "box": [-76, 40, -75, 41]},
-        {"id": "block-small-a", "kind": "block", "level": counted, "box": [-76, 40, -75, 41]},
-        {"id": "ak", "kind": "block", "level": counted, "box": [-150, 60, -148, 62]},
-        {"id": "hi", "kind": "block", "level": counted, "box": [-158, 20, -156, 22]},
-        {"id": "aleutians", "kind": "block", "level": counted, "box": [-180, 50, -178, 52]},
-        {"id": "dc", "kind": "metro", "level": counted, "box": [-78, 38, -76, 40]},
-        {"id": "legacy-counted", "level": counted, "box": [-81, 30, -80, 32]},
-    ]
-    for e in entries:
-        e["data_box"] = [-180, -90, 180, 90]  # data margins must never select a file
-    index = {"metros": entries}
-    for lat, lon, want in [
-        (40.7, -74, "nyc"), (40.4, -74.4, "nyc"),  # measured, including west/south
-        (41, -74, "overlap-a"), (40.7, -73.6, "overlap-a"),  # NYC north/east out
-        (41.5, -74.8, "nyc-outer"), (40.2, -74, "overlap-a"),
-        (40, -76, "block-small-a"), (41, -76, "block"),  # block south/west in, north out
-        (40.5, -75, "nyc-outer"), (42, -74, None), (40.5, -72, None),
-        (61, -149, "ak"), (21, -157, "hi"), (51, 180, "aleutians"),
-        (51, 540, "aleutians"), (51, -179, "aleutians"), (38.9, -77, "dc"),
-        (31, -80.5, "legacy-counted"), (51.5, -0.12, None),
-    ]:
-        selected = metro_for(index, lat, lon)
-        assert (selected["id"] if selected else None) == want, (lat, lon)
-        assert metro_for({"metros": list(reversed(entries))}, lat, lon) == selected
 
 
 def test_counted_roads_use_us_class_defaults():
@@ -89,31 +53,6 @@ country = "US"
     for weekday in (True, False):
         assert busy_windows(highway, weekday) == (((6, 22),), "busy")
         assert busy_windows(primary, weekday) == (((7, 20),), "busy")
-
-
-@pytest.mark.parametrize("lon,west,lat", [(.1, .1, .5), (180, -180, 51), (-180, -180, 51)])
-def test_setup_searches_at_the_same_longitude_as_its_selected_core(tmp_path, monkeypatch, lon, west, lat):
-    import road_data
-    monkeypatch.delenv("ROAD_DATA_DIR", raising=False)
-    feats = [piece("Edge Road", [[west + .001, lat - .01], [west + .001, lat + .01]],
-                   ref=None, highway="primary")]
-    groups = build.group(feats, build.NameTable())
-    out = tmp_path / "out"
-    meta = {"id": "edge", "name": "Edge", "kind": "block", "country": "US", "level": "counted",
-            "box": [west, lat - .5, west + 2, lat + .5]}
-    item = build.write_region(meta, groups, feats, out, BUILT, "2026-11-21")
-    build.write_index([item], out)
-
-    def get(url, **kwargs):
-        data = (out / url.rsplit("/", 1)[-1]).read_bytes()
-        return SimpleNamespace(status_code=200, iter_content=lambda n: [data], close=lambda: None)
-
-    path = tmp_path / "config.toml"
-    path.write_text(f'[place]\nname = "Edge home"\nlat = {lat}\nlon = {lon}\ntimezone = "UTC"\n')
-    assert metro_for({"metros": [item]}, lat, lon) == item
-    assert road_data.setup_roads(path, None, get=get).status == "written"
-    cfg = load_config({"CONFIG_FILE": str(path)})
-    assert [(r.name, r.side, r.band) for r in cfg.roads] == [("Edge Road", "E", "within 200 m")]
 
 
 @pytest.mark.parametrize(("highway", "name", "ref", "expected"), [
@@ -1235,16 +1174,18 @@ def test_blocks_with_only_margin_roads_ramps_tunnels_or_no_roads_are_not_written
     assert index["metros"] == []
     assert index["coverage"] == {"US": [[0, 0, 2, 2], [2, 0, 4, 2], [4, 0, 6, 2], [6, 0, 8, 2]]}
     import road_data
+    from road_fixture import Catalog
     monkeypatch.delenv("ROAD_DATA_DIR", raising=False)
-
-    def get(url, **kwargs):
-        data = (out / url.rsplit("/", 1)[-1]).read_bytes()
-        return SimpleNamespace(status_code=200, iter_content=lambda n: [data], close=lambda: None)
+    fixture=Catalog(tmp_path/'fixture',monkeypatch,RoadFile('empty','US',{},[]),[[0,0,8,2]])
+    fixture.doc['files']=[]
+    fixture.doc['empty']={'US':index['coverage']['US']}
+    fixture.pin(monkeypatch)
+    get=fixture
 
     for lon, lat, expected in [(0, 0, "none"), (7.9, 1.9, "none"), (8, 1, "not_built"),
                                (1, 2, "not_built"), (-.001, 1, "not_built")]:
         path = tmp_path / "config.toml"
-        path.write_text(f'[place]\nname = "Test"\nlat = {lat}\nlon = {lon}\ntimezone = "UTC"\n')
+        path.write_text(f'[place]\nname = "Test"\nlat = {lat}\nlon = {lon}\ntimezone = "UTC"\ncountry = "US"\n')
         assert road_data.setup_roads(path, None, get=get).status == expected
         assert road_data.read_outcome(tmp_path / "road-data") == expected
     assert not list(out.glob("*.json.gz")) and not list(out.glob("*.zip"))

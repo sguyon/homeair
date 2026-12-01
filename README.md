@@ -52,7 +52,7 @@ AirGradient's dashboard shows my two monitors' readings well, but not what to do
 - **Works best in the US:** smoke, pollen and the forecast links use US sources. Elsewhere, turn them off in `config.toml`; the rest works.
 - **One or two monitors:** one indoor, one outdoor, or both. With one, outdoor PM2.5 comes from public monitors nearby. No rooms yet.
 - **Wi-Fi reads need the same network** and firmware 3.1.4 or newer; from Docker, setup finds the monitors first.
-- **Road coverage:** during setup, Home Air finds nearby roads from a built area's file. The road data is the [`data-v1`](https://github.com/sguyon/homeair/releases/tag/data-v1) release. See [Roads near your home](docs/roads.md) for coverage, timing and downloads.
+- **Road coverage:** during setup, Home Air finds and draws nearby major roads in the US and selected areas elsewhere. The [`data-v2`](https://github.com/sguyon/homeair/releases/tag/data-v2) release uses one regional SQLite download per covered location. See [Roads near your home](docs/roads.md) for coverage, timing and sources.
 
 ## Data and privacy
 

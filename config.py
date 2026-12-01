@@ -321,13 +321,18 @@ def set_roads(text: str, entries: list[dict]) -> str:
     return out
 
 
-def _auto_block(block: str) -> bool:
-    """Whether a [[roads]] block's text was written by setup (found = "auto"); a block that can't be read is not."""
+def _road_block_values(block: str) -> dict:
+    """The values in one road block, including TOML escapes in saved road keys."""
     try:
         listed = tomllib.loads(block).get("roads", [])
     except tomllib.TOMLDecodeError:
-        return False
-    return len(listed) == 1 and isinstance(listed[0], dict) and listed[0].get("found") == ROAD_FOUND
+        return {}
+    return listed[0] if len(listed) == 1 and isinstance(listed[0], dict) else {}
+
+
+def _auto_block(block: str) -> bool:
+    """Whether a [[roads]] block's text was written by setup (found = "auto"); a block that can't be read is not."""
+    return _road_block_values(block).get("found") == ROAD_FOUND
 
 
 def set_auto_roads(text: str, entries: list[dict]) -> str:
@@ -358,7 +363,7 @@ def set_road_on(text: str, key: str, on: bool) -> str:
     """config.toml text with the `on` line of the [[roads]] entry whose key is `key` set. KeyError when no entry has it."""
     lines = text.splitlines(keepends=True)
     for start, end in _road_blocks(lines):
-        if not any(re.fullmatch(rf"\s*key\s*=\s*(\"{re.escape(key)}\"|'{re.escape(key)}')\s*(#.*)?", l.rstrip("\r\n")) for l in lines[start:end]):
+        if _road_block_values("".join(lines[start:end])).get("key") != key:
             continue
         value = _toml_value(bool(on))
         at = next((i for i in range(start + 1, end) if re.match(r"\s*on\s*=", lines[i])), None)

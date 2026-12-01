@@ -48,6 +48,7 @@
   }
   function aroundStatus(status) {
     return ({ none: 'Traffic · no main road within 1 km', not_built: "Traffic · road data isn't built for your area yet",
+      unavailable: "Traffic · road data couldn't be checked",
       failed: "Traffic · couldn't get the road data · tried again when Home Air next starts" })[status] || null;
   }
   // "The BQE expressway runs about 1 km east to south of here"

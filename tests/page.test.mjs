@@ -1837,9 +1837,9 @@ test('nbMoreText: the collapsed button says how many more and how many monitors 
 
 // ── The map's first view: the nearest neighbors in view, centered on the block (map.js create) ──
 // map.js runs in a sandbox with a fake MapLibre that records the camera it's asked for.
-function mapWith(others, width) {
+function mapWith(others, width, roads = []) {
   const vm = require('node:vm');
-  const rec = { jumps: [], asks: [] };
+  const rec = { jumps: [], asks: [], routes: [] };
   class LngLatBounds {
     constructor(a, b) { this.w = a[0]; this.s = a[1]; this.e = b[0]; this.n = b[1]; }
     extend([x, y]) { this.w = Math.min(this.w, x); this.e = Math.max(this.e, x); this.s = Math.min(this.s, y); this.n = Math.max(this.n, y); return this; }
@@ -1856,7 +1856,8 @@ function mapWith(others, width) {
   const document = { documentElement: { dataset: {} }, body: { dataset: {} }, createElement: el, addEventListener() {},
     head: { appendChild: x => x.onload && x.onload() }, querySelectorAll: () => [] };
   const ctx = { window: {}, document, maplibregl: { Map, LngLatBounds, NavigationControl: class {}, AttributionControl: class {} },
-    $: id => (id === 'nb-map' ? box : null), APP: { place: { lat: 13.75, lon: 100.48 }, road: null },
+    $: id => (id === 'nb-map' ? box : null), APP: { place: { lat: 13.75, lon: 100.48 }, road: null, roads },
+    fetch: async url => { rec.routes.push(url); return { ok: true, json: async () => [] }; },
     apiUrl: x => x, selfWords: home.selfWords, bearingIn: home.bearingIn, nbPm: home.nbPm, Promise };
   vm.createContext(ctx);
   vm.runInContext(readFileSync(new URL('static/map.js', root), 'utf8') + ';this.NBMAP = NBMAP;', ctx);
@@ -1864,6 +1865,12 @@ function mapWith(others, width) {
   ctx.NBMAP.update(you, others, null);
   return new Promise(r => setTimeout(() => r(rec), 0));
 }
+test('the map loads geometry for every listed road without turning their switches on', async () => {
+  const roads = [{ key: 'on', name: 'Followed', on: true }, { key: 'off', name: 'Listed', on: false }];
+  const rec = await mapWith([], 1200, roads);
+  assert.deepEqual(rec.routes, ['/api/road/route?i=0', '/api/road/route?i=1']);
+  assert.equal(roads[1].on, false);
+});
 const east = km => ({ locationId: 100 + km, longitude: 100.48 + km / 108, latitude: 13.75, pm02: 5 });   // ~108 km per degree here
 
 test("the map opens with the six nearest neighbors in view, centered on the block, never past the city's scale", async () => {

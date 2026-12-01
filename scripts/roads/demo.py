@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the demo's automatic roads and offline map data from a checked NYC release file.
 
-No network: setup_roads receives the local release through the same GET boundary as household setup.
+No network: the checked source creates the frozen demo fixture only; household installs use SQLite packages.
 The clip keeps the selected roads' original keys, counts and measured slow hours.
 """
 import argparse
@@ -50,23 +50,10 @@ def generate(source: Path, sha256: str):
     text = re.sub(r"(?m)^# Automatic roads generated.*\n# Regenerate.*\n# python3 scripts/roads/demo.py.*\n", "", text)
     place = tomllib.loads(text)["place"]
     lat, lon = place["lat"], place["lon"]
-    meta = {**metro("nyc"), "file": source.name, "sha256": sha256}
-    index = json.dumps({"metros": [meta]}).encode()
-    files = {"index.json": index, source.name: raw}
-    with tempfile.TemporaryDirectory() as tmp:
-        config_path = Path(tmp) / "config.toml"
-        config_path.write_text(text, encoding="utf-8")
-        # Prevent a caller's ROAD_DATA_DIR from writing into a real home's cache.
-        old = os.environ.pop("ROAD_DATA_DIR", None)
-        try:
-            result = road_data.setup_roads(config_path, None,
-                get=lambda url, **kw: LocalResponse(files[url.rsplit("/", 1)[-1]]))
-        finally:
-            if old is not None:
-                os.environ["ROAD_DATA_DIR"] = old
-        if result.status != "written":
-            raise ValueError("; ".join(result.lines))
-        generated = config_path.read_text(encoding="utf-8")
+    data = RoadFile(source.name, doc["country"], doc["roads"], doc["features"])
+    found = [entry(r, source.name, data.country) for r in find_roads(lat, lon, data)]
+    from config import set_auto_roads
+    generated = set_auto_roads(text, found)
     entries = tomllib.loads(generated)["roads"]
     keys = {r["key"] for r in entries}
     features = clip_features(doc["features"], [(lat, lon)], road_data.ROUTE_CLIP_M)

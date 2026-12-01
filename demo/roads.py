@@ -1,4 +1,6 @@
 """The checked, bundled NYC clip for the demo's routes. Never downloads or reads a home's road cache."""
+import gzip
+import re
 import hashlib
 import json
 import os
@@ -38,7 +40,7 @@ def route_stretch(name, key, lat, lon):
     try:
         manifest = json.loads(_read_bundle_file(root, "manifest.json", directory_fd).decode("utf-8"))
         filename = manifest["file"]
-        if not isinstance(filename, str) or not road_data.DATA_NAME.fullmatch(filename) or name != filename:
+        if not isinstance(filename, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.json\.gz", filename) or name != filename:
             raise ValueError("Invalid demo road filename")
         raw = _read_bundle_file(root, filename, directory_fd)
     finally:
@@ -46,7 +48,7 @@ def route_stretch(name, key, lat, lon):
             os.close(directory_fd)
     if hashlib.sha256(raw).hexdigest() != manifest["sha256"]:
         raise ValueError("Demo road file does not match its sha256")
-    doc = road_data._doc(raw)
+    doc = json.loads(gzip.decompress(raw))
     inside = lambda p: haversine_m(lat, lon, p[1], p[0]) <= road_data.ROUTE_CLIP_M
     to_xy = local_xy(lat, lon)
     return [piece for feature in doc["features"]

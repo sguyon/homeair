@@ -66,7 +66,7 @@ def root(tmp_path, monkeypatch):
     def no_network(url, **k):
         if url.endswith("/health"):   # --status asks the running page; none is running here
             raise requests.ConnectionError("not running")
-        if url.startswith(road_data.ROADS_BASE):   # the data host: not reachable here (the roads tests serve it)
+        if url.startswith(("https://github.com/sguyon/homeair/releases/download/", "https://data.example/roads/")):   # the data host: not reachable here (the roads tests serve it)
             raise requests.ConnectionError("no data host in tests")
         pytest.fail("Unexpected network request")
     monkeypatch.setattr(setup.requests, "get", no_network)
@@ -1264,85 +1264,17 @@ ROADS_BASE = "https://data.example/roads"
 ROADS_NAME = "nyc-2026-11.json.gz"
 
 
-@pytest.mark.parametrize("lat,lon,want", [
-    (40.7, -74, "nyc"), (41.2, -74, "nyc-outer"),
-    (40.5, -75.5, "block"), (61, -149, "ak"), (21, -157, "hi"),
-    (45, -110, None), (44, -112, None),
-    (46, -110, "not_built"), (45, -108, "not_built"), (51.5, -0.12, "not_built"),
-])
-def test_setup_us_metros_blocks_and_empty_coverage(root, served_roads, monkeypatch, capsys, lat, lon, want):
-    import gzip
-    entries = [
-        {"id": "block", "kind": "block", "box": [-76, 40, -72, 42], "level": 2},
-        {"id": "nyc-outer", "kind": "metro", "box": [-75, 40, -73, 42], "level": "counted"},
-        {"id": "nyc", "box": [-74.4, 40.4, -73.6, 41], "level": 1},
-        {"id": "ak", "kind": "block", "box": [-150, 60, -148, 62], "level": "counted"},
-        {"id": "hi", "kind": "block", "box": [-158, 20, -156, 22], "level": "counted"},
-    ]
-    for e in entries:
-        doc = {"country": "US", "roads": {"main": {"name": e["id"]}},
-               "features": [{"type": "Feature", "properties": {"g": "main", "c": "motorway"},
-                             "geometry": {"type": "LineString", "coordinates": [
-                                 [lon + .001, lat - .002], [lon + .001, lat + .002]]}}]}
-        data = gzip.compress(json.dumps(doc).encode(), mtime=0)
-        e.update(country="US", file=e["id"] + "-2026-11.json.gz", bytes=len(data),
-                 sha256=hashlib.sha256(data).hexdigest())
-        served_roads[e["file"]] = data
-    served_roads["index.json"] = json.dumps({
-        "metros": entries, "coverage": {"US": [[-112, 44, -110, 46], [-110, 44, -108, 46]]},
-    }).encode()
-    calls = []
-    before = setup.requests.get
-
-    def get(url, **kwargs):
-        if url.startswith(ROADS_BASE + "/"):
-            calls.append(url.removeprefix(ROADS_BASE + "/"))
-        return before(url, **kwargs)
-
-    monkeypatch.setattr(setup.requests, "get", get)
-    assert run_setup(root, "--lat", str(lat), "--lon", str(lon)) == 0
-    output = capsys.readouterr().out
-    saved = tomllib.loads((root / "config.toml").read_text()).get("roads", [])
-    if want in (None, "not_built"):
-        assert saved == [] and calls == ["index.json"]
-        assert ("isn't built for your area yet" in output) == (want == "not_built")
-        assert (root / "road-data" / "outcome").read_text() == ("not_built" if want else "none")
-    else:
-        assert [(r["name"], r["country"], r.get("slow", [])) for r in saved] == [(want, "US", [])]
-        name = want + "-2026-11.json.gz"
-        assert calls == ["index.json", name]
-        assert (root / "road-data" / name).read_bytes() == served_roads[name]
-        before_config = (root / "config.toml").read_bytes()
-        assert run_setup(root, "--lat", str(lat), "--lon", str(lon)) == 0
-        assert (root / "config.toml").read_bytes() == before_config
-        assert calls == ["index.json", name]
-
-
 @pytest.fixture
 def served_roads(root, monkeypatch):
-    """The data host: index.json and the NYC clip. Everything else keeps the root fixture's refusals."""
-    index = {"version": 1, "metros": [{"id": "nyc", "name": "New York", "level": 1, "country": "US",
-                                       "box": [-74.359, 40.479, -73.671, 40.960], "file": ROADS_NAME,
-                                       "bytes": len(ROADS_CLIP), "sha256": hashlib.sha256(ROADS_CLIP).hexdigest()}]}
-    files = {"index.json": json.dumps(index).encode(), ROADS_NAME: ROADS_CLIP}
-    before = setup.requests.get
-    monkeypatch.setattr(road_data, "ROADS_BASE", ROADS_BASE)
-    monkeypatch.delenv("ROAD_DATA_DIR", raising=False)
-
-    class Reply:
-        def __init__(self, body):
-            self.status_code, self.body = (200 if body is not None else 404), body or b""
-        def close(self):
-            pass
-        def iter_content(self, n):
-            return (self.body[i:i + n] for i in range(0, len(self.body), n))
-
-    def get(url, **k):
-        if url.startswith(ROADS_BASE + "/"):
-            return Reply(files.get(url.removeprefix(ROADS_BASE + "/")))
-        return before(url, **k)
-    monkeypatch.setattr(setup.requests, "get", get)
-    return files
+    """The current pinned compressed catalog and package; all upstream reads are canned."""
+    from road_fixture import Catalog
+    from roads import RoadFile
+    fixture = Catalog(root/'fixture',monkeypatch,RoadFile.load(ROADS_FIXTURES/'nyc-2026-11-21-clip.json.gz'),
+                      [[-74.359,40.479,-73.671,40.960]])
+    before=setup.requests.get
+    monkeypatch.delenv('ROAD_DATA_DIR',raising=False)
+    monkeypatch.setattr(setup.requests,'get',lambda url,**kw: fixture(url,**kw) if url.startswith(ROADS_BASE+'/') else before(url,**kw))
+    return fixture.files
 
 
 def run_setup(root, *args):
