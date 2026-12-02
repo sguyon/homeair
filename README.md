@@ -21,7 +21,7 @@ You need one or two AirGradient monitors (indoor, outdoor or both). Home Air rea
 Set up Home Air for my home by following the instructions here: https://raw.githubusercontent.com/sguyon/homeair/main/SETUP.md
 ```
 
-Home Air installs in a `homeair` folder where you open the agent (or `~/homeair` if that's inside another project). To choose another folder, name it in the prompt.
+Home Air installs in a `homeair` folder where you open the agent (or `~/homeair` if that's inside another project). To choose another folder, name it in the prompt. If your installation used an earlier automatic-road format, follow the [fresh installation steps](docs/roads.md#moving-from-an-earlier-road-release).
 
 The agent finds your monitors and opens your page, then asks a few questions about your home, most of them optional, and offers to add the skill for your coding agents. To run it on a home server (Docker) or a hosted server (Railway, for example): [DEPLOYMENT.md](DEPLOYMENT.md).
 
@@ -34,7 +34,7 @@ The agent finds your monitors and opens your page, then asks a few questions abo
 - **Alerts on your phone:** the actions above as web push notifications, for CO₂, humidity, PM2.5 and pollen ([setup](docs/optional.md#alerts-on-your-phone))
 - **Profiles:** pick the ones that match your home (a toddler, someone with sinus allergies, a runner); the page says whether the air suits each of them.
 - **More sources:** weather, pollen, wildfire smoke, nearby public monitors (is bad air regional or just around your home?), and a highway's exhaust when the wind blows it your way
-- **Road exhaust on the map:** the main roads within 1 km, found during setup (US), each with where its exhaust goes now: likely to reach you, or carried away, and until when ([how](docs/roads.md#what-the-map-shows)).
+- **Road exhaust on the map:** main roads within 1 km, found during setup in covered areas. See where the wind may carry exhaust now and how that changes in the forecast. [How to use the map](docs/roads.md#what-the-map-shows)
 - A live sky behind the page, with the real sun, clouds and rain. Useless, but my toddler's favorite feature :)
 - Installs on your phone's home screen like an app (a PWA): Share › Add to Home Screen (iPhone) or ⋮ › Install app (Android)
 
@@ -52,7 +52,7 @@ AirGradient's dashboard shows my two monitors' readings well, but not what to do
 - **Works best in the US:** smoke, pollen and the forecast links use US sources. Elsewhere, turn them off in `config.toml`; the rest works.
 - **One or two monitors:** one indoor, one outdoor, or both. With one, outdoor PM2.5 comes from public monitors nearby. No rooms yet.
 - **Wi-Fi reads need the same network** and firmware 3.1.4 or newer; from Docker, setup finds the monitors first.
-- **Road coverage:** during setup, Home Air finds and draws nearby major roads in the US and selected areas elsewhere. The [`data-v2`](https://github.com/sguyon/homeair/releases/tag/data-v2) release uses one regional SQLite download per covered location. See [Roads near your home](docs/roads.md) for coverage, timing and sources.
+- **Road coverage:** automatic lookup needs the [`data-v2`](https://github.com/sguyon/homeair/releases/tag/data-v2) release files. The catalog covers the US and selected areas elsewhere. For a covered location, setup downloads at most one regional SQLite package. [Coverage, timing and sources](docs/roads.md)
 
 ## Data and privacy
 

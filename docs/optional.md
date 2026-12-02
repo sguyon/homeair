@@ -66,33 +66,17 @@ Privacy: alerts reach the phone through its push service, encrypted so the servi
 
 ## The road
 
-`./homeair setup` finds main roads automatically where road data is built. Open **Roads** below the road exhaust map to see the roads found, on and off. Switches work only at a local address on the computer running Home Air; they are read-only anywhere else (on a hosted server or in a container). Switches allow at most four roads on, counting a hand-set road. Turning every automatic road off stops following those roads; a hand-set road remains followed.
+`./homeair setup` finds main roads where the pinned road catalog covers the location. Open **Neighborhood → Road exhaust → Roads** to see which roads Home Air follows and which are off. You can change the switches only from the local page on the computer running Home Air. Elsewhere the switches are read-only. You can follow up to four roads, counting a hand-set road. Turning all automatic roads off leaves a hand-set road followed.
 
 For Home Air on a hosted server, ask a coding agent to change that road’s `on` setting in `[[roads]]`, following [Change your home](../AGENTS.md#change-your-home) and [After changing config.toml](../AGENTS.md#after-changing-configtoml). The upload command rounds the place, converts automatic-road arcs to eight-point sectors and re-sends saved keys. Updating Home Air on a hosted server needs approval, as for other settings.
 
-US coverage includes all 50 states and Washington, DC. Selected international regions are also covered. A location needs one package that covers its whole lookup window. Missing coverage, no nearby main road and a failed download are separate outcomes; see [Roads near your home](roads.md) for details.
+Automatic lookup needs the data-v2 release files. See [Roads near your home](roads.md) for coverage, map controls, road selection and timing. If your installation used an earlier automatic-road format, follow the [fresh installation steps](roads.md#moving-from-an-earlier-road-release).
 
-The [`data-v2`](https://github.com/sguyon/homeair/releases/tag/data-v2) release provides one catalog for US and selected international regions. Setup checks the catalog and downloads at most one regional file. The same-place setup keeps automatic roads and switches as saved. See [data and license](roads.md#data-and-license) for coverage and sources.
+A hand-set `[road]` still works with its saved `name`, `route` and `rush`. Setup at the same place keeps it. `toward` is optional. Home Air can compute the arc from the saved route.
 
-Normal map rendering uses the local cache. At startup, missing or corrupt saved data-v2 packages can be restored using the pinned catalog; no newer package is silently substituted. Earlier or intermediate road formats require a fresh installation.
+Road-data downloads send the regional package name and requesting IP address, not home coordinates. [What road data and location details leave this computer](roads.md#privacy)
 
-NYC uses measured weekday slow hours where available. Other US roads use estimated busy hours: 6 AM to 10 PM for highways, 7 AM to 8 PM for primary roads, on weekdays and weekends. These defaults are based on one Brooklyn expressway's count profile, the BQE. Where matched, a road's displayed count comes from one HPMS stretch for the whole road group in that file, not necessarily the stretch near the home. Counts and truck shares do not change timing, strength or actions.
-
-The build joins same-name pieces only when an end of one lies within 125 m of another piece. On numbered motorways and trunks, route numbers replace local street names and structural names, unless a reviewed name overrides the rule. NYC's reviewed name table turns the rule off for all of NYC. Distinct highway names stay; unnamed and route-only pieces use their first route number. Reviewed name overrides are optional.
-
-A hand-set `[road]` still works with its saved `name`, `route` and `rush`; automatic setup does not overwrite it. `toward` is optional: Home Air can compute the arc from the saved route.
-
-During setup, an address lookup sends the entered text to komoot's Photon service. With `--lat` and `--lon` instead of an address, Photon receives those coordinates rounded to two decimal places (about 1 km) to look up the place name. Home Air saves the exact place in `config.toml` on this computer. During setup, Home Air sends the place rounded to two decimal places (about 1 km) to Open-Meteo for the timezone when needed. When Home Air finds no outdoor monitor of the home's own (only an indoor monitor or no monitor found), it requests a widened box around the rounded place from AirGradient's public map to select an outdoor source. On this computer, Home Air filters those monitors to a 16 km box around the exact place and ranks them by distance from the exact place. During setup's config check, AirGradient can also receive a second box around the rounded place and, if the selected public monitor is absent from that box, its ID for place and current-reading requests.
-
-`./homeair check --suggest` is separate from setup. When checking an indoor-only home's saved outdoor source, the command asks AirGradient's public map for an area around the rounded place. Otherwise, `--suggest` uses the coordinates as saved in `config.toml`, which may be exact, for that area request. The command may also request the saved public monitor by its id. Home Air does not run `check --suggest` during setup.
-
-For road-data requests, the host receives the regional package name and requesting IP address, never home coordinates. See [road-data privacy](roads.md#privacy) for what the package name reveals. After setup, the place sent for weather, pollen and the map is rounded to about 1 km. The page receives the rounded place and the saved pollen ZIP when set. `./homeair railway` rounds the place when `config.toml` is sent off this computer.
-
-The page gets road names, a short key made from the road's name, distance bands, compass sides, counts and truck shares where known, and whether roads reach now or lie on several sides. Agents get names, bands, sides and whether roads reach now on relevant actions, without home coordinates. These details narrow where the home is.
-
-Automatic-road arcs become eight-point sectors when `config.toml` is sent off this computer (`./homeair railway`), and their map routes are cut within 3 km of the rounded place. A hand-set `[road]` keeps its own degree arc there and on the page, with a distance estimate; its map route is shown as saved.
-
-Roads **© OpenStreetMap contributors**, ODbL 1.0; counts from FHWA HPMS; speed profiles credit NYC DOT, NYC Open Data. See [Roads near your home](roads.md) for the sources, license, timing, privacy, coverage, and US build and check commands (`build.py us`, `freeze_us_clip.py`, `check_us.py`). The check reruns the fixed points and rewrites the metro reports.
+Roads **© OpenStreetMap contributors**, ODbL 1.0. See [data and license](roads.md#data-and-license) for all credits.
 
 ## Adding a profile
 

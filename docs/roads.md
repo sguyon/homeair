@@ -2,9 +2,9 @@
 
 During setup, Home Air finds the main roads near the home. The Summary shows an action such as "Keep the east windows shut" when wind or calm morning air brings exhaust from a followed road.
 
-**Your home → Around you** lists every road found, on and off, with its name, distance band and side. Switches work only at a local address on the computer running Home Air; they are read-only anywhere else (on a hosted server or in a container). Switches allow at most four roads on (`ROADS_MAX`), counting a hand-set road. Turning every automatic road off stops following those roads; a hand-set `[road]` remains followed. For Home Air on a hosted server, ask a coding agent to follow the [settings steps](../AGENTS.md#change-your-home).
+Open **Neighborhood → Road exhaust → Roads** to see the roads found, on and off, with their names, distance bands and sides. You can change the switches only from the local page on the computer running Home Air. The switches are read-only elsewhere, including on a hosted server or in a container. You can follow up to four roads, counting a hand-set road. Turning every automatic road off stops following those roads. A hand-set `[road]` remains followed. To change a road on a hosted server, follow the [settings steps](../AGENTS.md#change-your-home).
 
-The demo uses the same automatic lookup at its rounded Brooklyn place. Its generated `[[roads]]` are in
+The demo's roads were selected from a checked NYC source file at its rounded Brooklyn place. Its generated `[[roads]]` are in
 [`demo/config.toml`](../demo/config.toml), with the command to regenerate them using
 [`scripts/roads/demo.py`](../scripts/roads/demo.py) and a checked NYC release file. A small clip in `demo/road-data/`
 keeps those roads' geometry, counts and measured slow hours, with the OpenStreetMap credit and ODbL licence.
@@ -14,11 +14,15 @@ away from the BQE at 11 AM; the BQE's measured weekday slow hours continue until
 
 ## Data and license
 
-The [`data-v2`](https://github.com/sguyon/homeair/releases/tag/data-v2) release covers the US and selected regions elsewhere. US coverage includes all 50 states and Washington, DC. International coverage is defined by the index and requires one package to cover the whole lookup window. Home Air checks the catalog and downloads at most one regional SQLite package during setup. It checks the catalog and both the compressed and expanded package against pinned SHA-256 checksums. Road selection runs on this computer. The release does not contain home or monitor locations.
+Automatic road lookup needs the files from the [`data-v2`](https://github.com/sguyon/homeair/releases/tag/data-v2) release. If the files are unavailable, setup can finish without automatic roads. The catalog covers all 50 US states, Washington, DC, and selected regions elsewhere. A location needs one package that covers its whole lookup window. Road selection runs on this computer. The packages do not contain home or monitor locations.
 
 Road geometry uses [OpenStreetMap](https://www.openstreetmap.org/copyright) via Geofabrik and BBBike. The derivative database is under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), © OpenStreetMap contributors. US traffic counts use [FHWA HPMS 2024](https://geodata.bts.gov/datasets/5e6a977c2d7c4ec1bdc82e684d3384f2/about), US public domain. New York City roadway speeds credit [NYC DOT, NYC Open Data](https://data.cityofnewyork.us/d/i4gi-tjb9). The London A102 southern approach has one historical 2024 count from the [UK Department for Transport](https://roadtraffic.dft.gov.uk/count-points/92178) under [OGL v3](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). See the release’s `ATTRIBUTION.md` and `sources.json`. The app does not query live congestion.
 
-Each Home Air version pins its road-data catalog. Within the supported data-v2 format, saved automatic roads keep their package and switches. Install Home Air afresh when moving from earlier or intermediate road formats.
+Each Home Air version pins its road-data catalog. At the same place, supported data-v2 roads keep their package and switches. Earlier formats need a [fresh installation](#moving-from-an-earlier-road-release).
+
+## Moving from an earlier road release
+
+If you used an earlier automatic-road format, clone Home Air into a **new folder** and run `./homeair setup` there. If a coding agent runs setup, name the new folder explicitly and tell it not to reuse the linked installation. Keep the old folder private as a backup of your settings and history. The new setup does not import old automatic-road files or switches. Do not copy the old settings file over the new one.
 
 The prepared format keeps road groups, line geometry in a spatial index, and optional observations attached to road pieces. Observations include a metric, value, year, source and method. A historical count is not a speed measurement, and adding an unsupported metric does not change Home Air’s timing rules.
 
@@ -59,7 +63,7 @@ The action names the windows on the sides of the roads reaching now and ends at 
 
 ## Privacy
 
-During setup, an address lookup sends the entered text to komoot's Photon service. With `--lat` and `--lon` instead of an address, Photon receives those coordinates rounded to two decimal places (about 1 km) to look up the place name. Home Air saves the exact place in `config.toml` on this computer. During setup, Home Air sends the place rounded to two decimal places (about 1 km) to Open-Meteo for the timezone when needed. When Home Air finds no outdoor monitor of the home's own (only an indoor monitor or no monitor found), it requests a widened box around the rounded place from AirGradient's public map to select an outdoor source. On this computer, Home Air filters those monitors to a 16 km box around the exact place and ranks them by distance from the exact place. During setup's config check, AirGradient can also receive a second box around the rounded place and, if the selected public monitor is absent from that box, its ID for place and current-reading requests.
+During setup, an address lookup sends the entered text to komoot's Photon service. With `--lat` and `--lon` instead of an address, Photon receives those coordinates rounded to two decimal places (about 1 km) to look up the place name. Home Air saves the exact place in `config.toml` on this computer. Home Air sends the rounded place to Open-Meteo for the timezone when needed. For a home with only an indoor monitor, Home Air asks AirGradient's public map for a box around the rounded place when the location changes or no outdoor source is saved. On this computer, Home Air filters those monitors to a 16 km box around the exact place and ranks them by distance from that point. During setup's config check, AirGradient can also receive a second box around the rounded place and, if the selected public monitor is absent from that box, its ID for place and current-reading requests.
 
 `./homeair check --suggest` is separate from setup. When checking an indoor-only home's saved outdoor source, the command asks AirGradient's public map for an area around the rounded place. Otherwise, `--suggest` uses the coordinates as saved in `config.toml`, which may be exact, for that area request. The command may also request the saved public monitor by its id. Home Air does not run `check --suggest` during setup.
 
@@ -79,6 +83,8 @@ The Neighborhood map draws each followed road and where its exhaust goes now, fr
 
 The map shows when exhaust is likely to reach the home, not how much: Home Air doesn't measure it. A PM2.5 monitor barely shows road exhaust: near a road, what rises is mostly ultrafine particles and NO₂, which PM2.5 mass hardly counts (Karner et al. 2010, above). The exhaust's colour follows the live sky's.
 
+Use **2D** or **3D** when available. Choose a time on the timeline or select **Play forecast**. Select **Now** to return to current conditions. Monitor readings appear on the map only at **Now**. The exhaust drawing blends hourly forecasts, while the labels use the nearest hour. With reduced motion on, choose a time directly on the timeline.
+
 ## Coverage
 
 | Level | Place | Data |
@@ -91,15 +97,15 @@ Traffic counts: BTS's HPMS rows for Texas, Massachusetts, Maryland and Tennessee
 
 The pinned `data-v2` catalog contains US and selected international packages in one compressed SQLite format. US geometry, available counts and measured NYC timing are retained. International coverage is selected areas, not every address worldwide. The catalog orders complete coverage windows; west/south core edges are included and east/north edges excluded. Longitudes wrap to `[-180°, 180°)`.
 
-Setup downloads the verified compressed catalog and at most one package. Both compressed and expanded sizes and SHA-256 digests are checked. The owner-only cache keeps the catalog and unpacked databases. Normal map rendering reads that cache without network calls and clips geometry to 3 km around the rounded map point.
+Setup checks the compressed catalog against its pinned size and SHA-256 digest. It downloads at most one package and checks both the compressed and expanded package sizes and SHA-256 digests against the catalog. The owner-only cache keeps the catalog and unpacked databases. The map reads road lines from that cache and clips them to 3 km around the rounded map point.
 
 At startup a failed current-release lookup is retried locally at most once a day. Missing or corrupt packages referenced by saved settings can be restored on this computer, a home server or a hosted server using the pinned catalog. No newer package is silently substituted. Setup at the same place keeps the current roads and switches. `none` means covered with no main road within 1 km; `not_built` means the catalog has no coverage; a failed download remains a separate outcome.
 
-Only this unified format is supported. Install Home Air afresh when moving from earlier road releases; the application has no JSON-road fallback or intermediary-format migration. The frozen fictional demo bundle is separate from household road data.
+The application has no JSON-road fallback or intermediate-format migration. The frozen demo bundle is separate and does not need a household road download.
 
 ## Prepare source geometry for a road release
 
-For contributors and coding agents: these commands produce intermediate source geometry and reports, not installable runtime packages. Release packaging writes the unified SQLite databases with `road_store.write_roads`, a compressed catalog and checksums.
+For contributors and coding agents, these commands produce intermediate source geometry and reports. Their JSON files and indexes are not installable road packages. Release packaging uses `road_store.write_roads` for the SQLite databases and produces the compressed catalog and checksums. Home Air reads only its pinned release.
 
 1. For a separate metro, add an entry to `scripts/roads/metros.toml` and review the road names.
 2. Install osmium-tool and the Python packages in `requirements.txt` and `requirements-dev.txt`, then build:
@@ -122,7 +128,7 @@ python3 scripts/roads/build.py us us-latest.osm.pbf --out roads-out --work roads
 
 The build checks the HPMS zip’s byte size and sha256 against the pin in `scripts/roads/hpms.py` before reading counts or reusing count caches. HPMS is US public domain; credit: “FHWA, distributed by BTS (NTAD)”.
 
-The build uses the frozen [Census metros](../scripts/roads/us-metros.json) and [state boundaries](../scripts/roads/us-states.json), reads HPMS 2024 counts by state from the local zip, and writes the 50 metro files, regional files, `index.json` and reports. Preserve the Measured NYC file and its index entry in the output folder when building a combined release. No NYC speed profiles are added to Counted files. A block with no main road in its core has no file; its 2° parent stays in `coverage.US`.
+The build uses the frozen [Census metros](../scripts/roads/us-metros.json) and [state boundaries](../scripts/roads/us-states.json), reads HPMS 2024 counts by state from the local zip, and writes 50 metro files, regional files, an intermediate `index.json` and reports. Keep the Measured NYC source file and its intermediate index entry when combining US source files. Counted source files do not add NYC speed profiles. A block with no main road in its core has no file. Its 2° parent stays in `coverage.US`.
 
 The [40 public test points](../tests/fixtures/roads/us-points.json) cover a highway, a home between roads, an interstate suburb and a rural home in each of ten metros. Expectations are checked against maps. To freeze their geometry from an extract:
 

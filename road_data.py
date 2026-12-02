@@ -265,11 +265,11 @@ def _lines(entries: list[dict]) -> list[str]:
         return [
             "Roads: "
             + "; ".join(_road_words(e) for e in followed)
-            + '. Turn one off in "Your home" › "Around you".'
+            + '. To change which roads you follow, open Neighborhood → Road exhaust → Roads.'
         ]
     if entries:
         return [
-            'Roads: none near enough to follow; the main roads within 1 km are in "Your home" › "Around you".'
+            'Roads: none near enough to follow. See the main roads within 1 km in Neighborhood → Road exhaust → Roads.'
         ]
     return ["Roads: no main road within 1 km."]
 
