@@ -1187,6 +1187,7 @@ async function loadRead(force) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...payload, force: !!force })
     });
+    if (!r?.summary) throw Error('The air summary is unavailable.');
     Object.assign(state, { read: r, readAt: Date.now(), readKey: key });
     store.set({ at: Date.now(), read: r });
     // nothing new to show: leave the page alone (no re-render, no fade). A manual refresh always shows its result.

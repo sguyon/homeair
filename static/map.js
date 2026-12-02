@@ -4,7 +4,10 @@
 // /api/context says it reaches home, else the same shape carried away, paler and greyer.
 // Uses $, APP, apiUrl, state, has, PM_FINE, TZ and the table rows (data-id) from app.js, and bearingIn, selfWords, nbPm and plumeKind from home.js.
 var NBMAP = (() => {
-  const MAPLIBRE = 'https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min';
+  // Setup can show private settings, so only execute the pinned npm distribution. Update both hashes with the version.
+  const MAPLIBRE = 'https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl';
+  const MAPLIBRE_JS_SRI = 'sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj';
+  const MAPLIBRE_CSS_SRI = 'sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V';
   const STYLE = { light: 'https://tiles.openfreemap.org/styles/positron', dark: 'https://tiles.openfreemap.org/styles/dark' };
   // the first view: the nearest FIT_NEAREST neighbors in view (the server sends them nearest first), FIT_PAD px inside
   // the map's edge, never wider than FIT_MIN_ZOOM (about the 15 km radius the server searches) and never closer than
@@ -108,10 +111,16 @@ var NBMAP = (() => {
 
   function load() {
     if (loading) return loading;
-    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = MAPLIBRE + '.css'; document.head.appendChild(css);
     loading = Promise.all([
       new Promise((ok, no) => {
-        const s = document.createElement('script'); s.src = MAPLIBRE + '.js'; s.onload = ok; s.onerror = no;
+        const css = document.createElement('link'); css.rel = 'stylesheet';
+        css.integrity = MAPLIBRE_CSS_SRI; css.crossOrigin = 'anonymous';
+        css.href = MAPLIBRE + '.css'; css.onload = ok; css.onerror = no;
+        document.head.appendChild(css);
+      }),
+      new Promise((ok, no) => {
+        const s = document.createElement('script'); s.integrity = MAPLIBRE_JS_SRI; s.crossOrigin = 'anonymous';
+        s.src = MAPLIBRE + '.js'; s.onload = ok; s.onerror = no;
         document.head.appendChild(s);
       }),
       loadRoutes(),

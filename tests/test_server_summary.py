@@ -33,6 +33,29 @@ def test_read_carries_no_unread_fields(client):
     assert {"summary", "generated_at", "clock"} <= set(r)
 
 
+def test_zero_particle_limit_keeps_measured_actions_and_the_exact_line(client, monkeypatch):
+    from config import load_config
+    from conftest import REFERENCE_TOML
+
+    monkeypatch.setattr(sources, "smoke_status", lambda: sources.no_smoke())
+    before = server.CFG
+    text = REFERENCE_TOML.replace("runner = true", "runner = true\nasthma = true").replace("pm = 15", "pm = 0")
+    server.use_config(load_config({"CONFIG_TOML": text}))
+    try:
+        payload = {"format": "read", **SAMPLE_PAYLOAD, "indoor_co2": 600, "indoor_humidity": 45,
+                   "indoor_at": sources.local_now().isoformat(), "indoor_via": "cloud"}
+        card = client.post("/api/analyze", json={**payload, "indoor_pm25": 3, "outdoor_pm25": 4}).get_json()["summary"]
+        assert card is not None and card["limits"]["pm"]["value"] == 0
+        particles = {item["id"]: item for item in card["items"] if item["id"] in ("pm", "indoor_pm")}
+        assert set(particles) == {"pm", "indoor_pm"}
+        assert particles["pm"]["ctx"] == "Over the 0 limit"
+        assert particles["indoor_pm"]["facts"]["limit"] == 0
+        clear = client.post("/api/analyze", json={**payload, "indoor_pm25": 0, "outdoor_pm25": 0}).get_json()["summary"]
+        assert not {"pm", "indoor_pm"} & {item["id"] for item in clear["items"]}
+    finally:
+        server.use_config(before)
+
+
 def test_history_keeps_humidity_for_the_chart(monkeypatch, client):
     import server
     row = {"timestamp": "2026-11-08T10:00:00.000Z", "pm02": 3, "rco2": 600, "rhum": 52, "rhum_corrected": 51, "atmp": 21}

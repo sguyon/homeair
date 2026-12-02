@@ -1245,10 +1245,8 @@ def onboarding_location():
     finally:
         LOOKUP_LOCK.release()
     try:
-        import tomllib
-        raw = tomllib.loads(ONBOARDING_PATH.read_text())['place']
-        previous = road_data._exact_place({'place': raw})
-    except (OSError, ValueError, KeyError):
+        previous, _ = road_data.location_identity(tomllib.loads(previous_text))
+    except ValueError:
         return onboarding_reply("Couldn't read the saved settings. Try again.", 500)
     outdoor_source, source_notice = None, None
     if onboarding.needs_outdoor_source(previous_text, place):
@@ -1263,15 +1261,20 @@ def onboarding_location():
     saved = response.get_json()
     if source_notice:
         saved['notice'] = source_notice
-    # Slow downloads stay outside the save lock; road_data repeats its same-place check
-    # under that same lock before it writes, preserving concurrent household edits.
-    result = road_data.setup_roads(ONBOARDING_PATH, previous, lock=token_state.lock, country=place.country)
+    # Bind this lookup to the point and country this request saved, not the next
+    # contents of the file. Slow downloads stay outside the save lock.
+    location = ((place.lat, place.lon), place.country)
+    result = road_data.setup_roads(ONBOARDING_PATH, previous, lock=token_state.lock,
+                                   expected_location=location)
     with token_state.lock:
         if onboarding_writable():
             try:
-                cfg = load_config({'CONFIG_FILE': str(ONBOARDING_PATH)})
+                text = ONBOARDING_PATH.read_text(encoding='utf-8')
+                if road_data.location_identity(tomllib.loads(text)) != location:
+                    return onboarding_reply('The location changed while roads were loading. Reload to review the saved place.', 409)
+                cfg = load_config({'CONFIG_TOML': text})
                 use_config(replace_config(cfg, source=CFG.source))
-            except (OSError, ConfigError):
+            except (OSError, ValueError, ConfigError):
                 saved['notice'] = 'Your location was saved. Reload to update the map.'
         fresh = onboarding_view()
         private = onboarding_private_point()

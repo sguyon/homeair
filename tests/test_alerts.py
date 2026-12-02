@@ -470,6 +470,16 @@ def test_failed_read_keeps_the_baseline_waiting(tmp_path):
     assert f.store.phones()[0].baseline == frozenset()
 
 
+def test_unavailable_summary_does_not_take_a_phone_baseline(tmp_path):
+    f = Fake(tmp_path, age=OFFLINE_AFTER * 3)
+    f.phone(baseline=True)
+    f.checker._fetch = lambda path, body=None: f.fetch(path, body) if path == "/api/current" else {
+        "status": "unavailable", "summary": None,
+    }
+    assert f.checker.check_once(T0) == 0
+    assert not f.pushed and f.store.phones()[0].baseline == {alert_rules.BASELINE_ALL}
+
+
 # ---- an Offline monitor: its alerts wait
 
 def test_offline_indoor_sends_only_the_offline_notice_through_the_real_path(c, tmp_path):

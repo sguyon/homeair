@@ -115,7 +115,7 @@ def read_items(fetch, now):
         log.info("alert read skipped: %s", e)
         return None
     rows = got["rows"] if isinstance(got["rows"], list) else []
-    if not rows:
+    if not rows or got["read"].get("status") == "unavailable":
         return None
     offline = _offline(rows, now)
     items = alert_rules.without_offline((got["read"].get("summary") or {}).get("items") or [], offline)

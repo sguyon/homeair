@@ -18,6 +18,7 @@ OUTLOOK_HOURS = 8                  # hours of PM2.5 forecast the items and the r
 RUN_SMOOTH_HOURS = 3               # hours of measured outdoor PM2.5 used for the Runner's current state
 RUN_MIN_READINGS = 2               # observations needed before calling that mean a smoothed reading
 ANCHOR_FADE = timedelta(hours=6)   # how long a gap between the monitor and CAMS takes to fade (anchor_forecast)
+CO2_VERY_HIGH = 1500               # ppm: above this the CO₂ action is severe, not a warning
 MAX_ITEMS = 3                      # items shown on the card; the rest go on the Also line
 CALIBRATION_RANGE = (0.1, 3.0)     # bounds on the monitor/CAMS factor, so a few odd hours can't zero or triple the forecast
 DRIER_BY_C = 1                     # °C: outside counts as drier when its dew point is this much below the room's
@@ -154,6 +155,10 @@ def _n(v):
     return f"{round(v):,}"
 
 
+def _over_context(value, limit):
+    return f"{round((value / limit - 1) * 100)}% over the {limit} limit" if limit else "Over the 0 limit"
+
+
 def candidates(r, outlook, pollen_today, night=None, limits=None):
     """Every reading past its limit, scored by how far past it is, highest first; a measured reading beats a
     forecast one on a tie."""
@@ -161,11 +166,12 @@ def candidates(r, outlook, pollen_today, night=None, limits=None):
     out = []
     co2, rh, pm_now = r.get("co2"), r.get("rh"), r.get("pm_now")
     if co2 is not None and co2 > limits["co2"]:
-        out.append({"id": "co2", "score": co2 / limits["co2"], "forecast": False, "label": "CO₂ inside", "key": "in",
-                    "num": _n(co2), "unit": "ppm", "ctx": f"{round((co2 / limits['co2'] - 1) * 100)}% over the {limits['co2']} limit" + _night_ctx(night, limits),
+        out.append({"id": "co2", "score": profile_rules.upper_line_score(co2, limits["co2"]), "forecast": False,
+                    "severity": "bad" if co2 > CO2_VERY_HIGH else "warn", "label": "CO₂ inside", "key": "in",
+                    "num": _n(co2), "unit": "ppm", "ctx": _over_context(co2, limits["co2"]) + _night_ctx(night, limits),
                     "facts": {"co2": round(co2)}})
     if rh is not None and rh > limits["rh_damp"]:
-        out.append({"id": "rh", "score": rh / limits["rh_damp"], "forecast": False, "label": "Humidity inside", "key": None,
+        out.append({"id": "rh", "score": profile_rules.upper_line_score(rh, limits["rh_damp"]), "forecast": False, "label": "Humidity inside", "key": None,
                     "num": _n(rh), "unit": "%", "ctx": f"{round(rh - limits['rh_damp'])} points over {limits['rh_damp']}",
                     "facts": {"rh": round(rh), "dry": False, **({"rh_out": round(r["rh_out"])} if r.get("rh_out") is not None else {})}})
     elif rh is not None and rh < limits["rh_dry"]:
@@ -179,14 +185,17 @@ def candidates(r, outlook, pollen_today, night=None, limits=None):
         if fc:
             ctx = f"Peak {clock(outlook['max_at'])}" + (f", {cause}" if cause else "") + (f" · now {round(pm_now)}" if pm_now is not None else "")
         else:
-            ctx = f"{round((m / limits['pm'] - 1) * 100)}% over the {limits['pm']} limit"
-        out.append({"id": "pm", "score": m / limits["pm"], "forecast": fc, "label": "PM2.5 outside", "key": "out",
+            ctx = _over_context(m, limits["pm"])
+        # A severe forecast peak is advice about later. Compare the current value for the severity right now.
+        high_now = pm_now is not None and round(pm_now) > limits["pm_high"]
+        out.append({"id": "pm", "score": profile_rules.upper_line_score(m, limits["pm"]), "forecast": fc,
+                    "severity": "bad" if high_now else "warn", "label": "PM2.5 outside", "key": "out",
                     "num": _n(m), "unit": "µg/m³", "ctx": ctx,
                     "facts": {"pm": round(m), **({"pm_now": round(pm_now)} if pm_now is not None else {}),
                               **({"peak_at": clock(outlook["max_at"])} if fc else {}), **({"cause": cause} if cause else {})}})
     if pollen_today and (pollen_today.get("index") or 0) >= limits["pollen"]:
         idx, name = pollen_today["index"], pollen_today.get("name") or "Pollen"
-        out.append({"id": "pollen", "score": idx / limits["pollen"], "forecast": False, "label": "Pollen today", "key": None,
+        out.append({"id": "pollen", "score": profile_rules.upper_line_score(idx, limits["pollen"]), "forecast": False, "label": "Pollen today", "key": None,
                     "num": str(idx), "unit": "of 5", "ctx": f"{name} pollen, high today",
                     "facts": {"pollen_index": idx, "pollen_type": name.lower()}})
     out.sort(key=lambda c: (-round(c["score"], 9), c["forecast"]))
@@ -216,9 +225,13 @@ def last_night(co2_pts, now, limits=None):
 
 
 def select(cands, extra):
-    """The top items, and one Also line for the rest: readings past their limit first, then `extra` notes."""
-    items = cands[:MAX_ITEMS]
-    rest = [f"{c['label']} {c['num']}{'' if c['unit'] == '%' else ' '}{c['unit']}" for c in cands[MAX_ITEMS:]] + list(extra)
+    """Fill the visible slots without dropping a severe action or an indoor-temperature action."""
+    # Protect those slots, then keep the existing ranked order within the card and its Also line.
+    priority = lambda i: (cands[i]["id"] != "indoor_temp", cands[i].get("severity") != "bad")
+    visible = set(sorted(range(len(cands)), key=priority)[:MAX_ITEMS])
+    items = [c for i, c in enumerate(cands) if i in visible]
+    rest = [f"{c['label']} {c['num']}{'' if c['unit'] == '%' else ' '}{c['unit']}"
+            for i, c in enumerate(cands) if i not in visible] + list(extra)
     if not rest:
         return items, None
     shown = rest[:2]
@@ -847,6 +860,8 @@ def build_summary(r, cams, hourly, co2_pts, rh_pts, pm_past, smoke, pollen_today
     airing_for = with_airing(items)
 
     reconcile_windows(items, inside)
+    for item in items:
+        item.setdefault("severity", "warn")
 
     profiles = profiles_row(r, outlook, pollen_today, smoke, night, now, indoor, cfg, () if pm_past_model else pm_past, adjusted, inside)
     # the appliances pick the damp-room words, and the home's monitors the words for a missing one; like `home` above,

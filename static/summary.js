@@ -20,7 +20,8 @@
     }
     return pts[pts.length - 1][1];
   };
-  const shareOfLimit = (v, lim) => v / lim;
+  // With a zero limit there is no ratio. Put zero on the limit line and plot the amount above it.
+  const shareOfLimit = (v, lim) => lim === 0 ? 1 + v : v / lim;
   const hourLabel = t => { const h = ((Math.floor(t) % 24) + 24) % 24; return ((h + 11) % 12 + 1) + (h >= 12 ? ' PM' : ' AM'); };
   const fmtClock = t => {   // 15.5 -> '3:30 PM', to 10 minutes
     let h = ((Math.floor(t) % 24) + 24) % 24, m = Math.round((t - Math.floor(t)) * 6) * 10;
@@ -262,9 +263,9 @@
     const R = w - 34, span = c.t1 - c.t0, x = t => (t - c.t0) / span * R, xn = x(c.now);
     const top = 16, P = 80, bot = top + P, card = css('--card'), warn = css('--warn'), warnFill = css('--warn-fill');
     const pm = [...c.pmPast, ...c.pmFc];
-    const all = [...c.co2.map(p => p[1] / c.lim.co2), ...pm.map(p => p[1] / c.lim.pm), ...c.rh.map(p => p[1] / c.lim.rh), 1.15];
+    const all = [...c.co2.map(p => shareOfLimit(p[1], c.lim.co2)), ...pm.map(p => shareOfLimit(p[1], c.lim.pm)), ...c.rh.map(p => shareOfLimit(p[1], c.lim.rh)), 1.15];
     const rmax = Math.max(...all) * 1.12, ys = r => bot - r / rmax * P, yl = ys(1);
-    const path = (ps, lim) => ps.map(([t, v], i) => (i ? 'L' : 'M') + x(t).toFixed(1) + ' ' + ys(v / lim).toFixed(1)).join(' ');
+    const path = (ps, lim) => ps.map(([t, v], i) => (i ? 'L' : 'M') + x(t).toFixed(1) + ' ' + ys(shareOfLimit(v, lim)).toFixed(1)).join(' ');
     const fade = (id, col, a, b) => `<linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity="${a}"/><stop offset="1" stop-color="${col}" stop-opacity="${b}"/></linearGradient>`;
     const defs = fade('sx-fi', CO2_COL, .16, 0) + fade('sx-fw', '#d98a1c', .32, .06) + fade('sx-fp', PM_COL, .30, .12) +
       `<pattern id="sx-h" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="rgba(127,147,166,.42)" stroke-width="1.2"/></pattern>
@@ -280,15 +281,15 @@
       const area = ps => `${path(ps, c.lim.pm)} L ${x(ps[ps.length - 1][0])} ${bot} L ${x(ps[0][0])} ${bot} Z`;
       if (c.pmPast.length > 1) {
         // the model's label sits over the line where there's room under the FORECAST caption, else under it
-        const x0 = x(c.pmPast[0][0]), under = c.pmPast.filter(p => x(p[0]) <= x0 + MODEL_LABEL_W).map(p => ys(p[1] / c.lim.pm));
+        const x0 = x(c.pmPast[0][0]), under = c.pmPast.filter(p => x(p[0]) <= x0 + MODEL_LABEL_W).map(p => ys(shareOfLimit(p[1], c.lim.pm)));
         const hi = Math.min(...under), lo = Math.max(...under);
         let ly = hi - 7 >= MODEL_LABEL_TOP ? hi - 7 : Math.min(bot - 4, lo + 15);
         if (c.pmModel && c.co2.length) {
           const co2 = c.co2[c.co2.length - 1], over = co2[1] > c.lim.co2;
-          const co2Y = ys(co2[1] / c.lim.co2) + (over ? -7 : 14);
+          const co2Y = ys(shareOfLimit(co2[1], c.lim.co2)) + (over ? -7 : 14);
           if (Math.abs(ly - co2Y) < LABEL_LINE_GAP) ly = co2Y + LABEL_LINE_GAP;
           if (c.rh.length) {
-            const rh = c.rh[c.rh.length - 1], rhY = rhLabelY(over ? co2Y : null, ys(rh[1] / c.lim.rh));
+            const rh = c.rh[c.rh.length - 1], rhY = rhLabelY(over ? co2Y : null, ys(shareOfLimit(rh[1], c.lim.rh)));
             if (Math.abs(ly - rhY) < LABEL_LINE_GAP) ly = rhY + LABEL_LINE_GAP;
           }
         }
@@ -311,7 +312,7 @@
     g += `<text x="${R + 4}" y="${yl + 3.5}" font-size="10" fill="${css('--faint')}">limit ↑</text>`;
     let co2LabY = null;   // where the CO₂ label sits when it's above its dot, so the humidity label can avoid it
     if (c.co2.length) {
-      const [tc, vc] = c.co2[c.co2.length - 1], over = vc > c.lim.co2, y = ys(vc / c.lim.co2);
+      const [tc, vc] = c.co2[c.co2.length - 1], over = vc > c.lim.co2, y = ys(shareOfLimit(vc, c.lim.co2));
       g += `<circle class="sx-chart-point" cx="${x(tc)}" cy="${y}" r="3.5" fill="${over ? warnFill : css('--ink')}" stroke="${card}" stroke-width="1.5"/>`;
       const txt = `CO₂ inside ${Math.round(vc).toLocaleString('en-US')}`;
       const f = fitLabel(x(tc), txt, R, 10.5, over);
@@ -321,7 +322,7 @@
     if (c.rh.length) {
       const [tr, vr] = c.rh[c.rh.length - 1];
       const txt = `Humidity ${Math.round(vr)}%`, f = fitLabel(x(tr), txt, R, 10.5, true);
-      lab(f.x, rhLabelY(co2LabY, ys(vr / c.lim.rh)), txt, css('--soft'), f.anchor);
+      lab(f.x, rhLabelY(co2LabY, ys(shareOfLimit(vr, c.lim.rh))), txt, css('--soft'), f.anchor);
     }
     if (pm.length) {
       // label the peak in the outlook hours (a past spike stays visible, and the readout gives its value)
@@ -331,9 +332,9 @@
         const full = base + (c.cause ? ' · ' + c.cause : '');
         const txt = full.length * 10.5 * LABEL_CHAR_WIDTH <= R ? full : base;
         const f = fitLabel(x(pk[0]), txt, R);
-        lab(f.x, ys(pk[1] / c.lim.pm) - 3, txt, warn, f.anchor);
+        lab(f.x, ys(shareOfLimit(pk[1], c.lim.pm)) - 3, txt, warn, f.anchor);
       }
-      else lab(R - 2, ys(pm[pm.length - 1][1] / c.lim.pm) - 5, 'PM2.5 outside', css('--muted'), 'end');
+      else lab(R - 2, ys(shareOfLimit(pm[pm.length - 1][1], c.lim.pm)) - 5, 'PM2.5 outside', css('--muted'), 'end');
     }
     const axisY = bot + 12;
     g += `<line x1="${xn}" x2="${xn}" y1="0" y2="${axisY}" stroke="${css('--ink')}" stroke-width="1.25"/>`;
@@ -388,7 +389,7 @@
       g.style.display = '';
       svg.querySelector('.sx-hvl').setAttribute('x1', px); svg.querySelector('.sx-hvl').setAttribute('x2', px);
       const dot = (cls, v, lim, col) => { const d = svg.querySelector(cls); if (v == null) { d.style.display = 'none'; return; }
-        d.style.display = ''; d.setAttribute('cx', px); d.setAttribute('cy', geo.ys(v / lim)); d.setAttribute('stroke', v > lim ? warnFill : col); };
+        d.style.display = ''; d.setAttribute('cx', px); d.setAttribute('cy', geo.ys(shareOfLimit(v, lim))); d.setAttribute('stroke', v > lim ? warnFill : col); };
       dot('.sx-hvc', co2, c.lim.co2, CO2_COL); dot('.sx-hvp', pm, c.lim.pm, '#8a97a4');
       const rows = [];
       if (co2 != null) rows.push({ sw: '<i class="sx-sw-co2"></i>', lb: 'CO₂ inside', v: Math.round(co2).toLocaleString('en-US'), u: 'ppm', over: co2 > c.lim.co2 });

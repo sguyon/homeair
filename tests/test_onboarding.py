@@ -363,7 +363,7 @@ def test_location_save_keeps_household_and_exact_point_only_in_local_form(
     calls = []
 
     def roads(p, previous, **kw):
-        calls.append((previous, kw["country"]))
+        calls.append((previous, kw["expected_location"]))
         return server.road_data.SetupResult("not_built")
 
     monkeypatch.setattr(server.road_data, "setup_roads", roads)
@@ -391,7 +391,86 @@ def test_location_save_keeps_household_and_exact_point_only_in_local_form(
         page = c.get('/setup', base_url=url, headers=headers).get_data(as_text=True)
         assert "40.7581" not in page and '"_private_point"' not in page
     assert "lat = 40.7581" in path.read_text() and 'temp_unit = "C"' in path.read_text()
-    assert "# retain this note" in path.read_text() and calls == [(None, "US")]
+    assert "# retain this note" in path.read_text() and calls == [(None, ((40.7581, -73.9858), "US"))]
+
+
+@pytest.mark.parametrize(("old_lat", "old_country"), [(0.0, "GB"), (0.0001, "US"), (0.01, "GB")],
+                         ids=["country-only", "point-only", "point-and-country"])
+@pytest.mark.parametrize("pause", ["before-read", "during-lookup"])
+def test_overlapping_location_saves_keep_the_newer_roads(home, monkeypatch, old_lat, old_country, pause):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from types import SimpleNamespace
+    import tomllib
+
+    import place_lookup
+    import prepared_catalog
+    import road_store
+    from roads import RoadFile
+
+    c, path = home
+    places = {
+        "first": place_lookup.ResolvedPlace(old_lat, 0.0, "First", "Photon", "First", old_country, timezone="UTC"),
+        "second": place_lookup.ResolvedPlace(0.0, 0.0, "Second", "Photon", "Second", "US", timezone="UTC"),
+    }
+    first_location = ((old_lat, 0.0), old_country)
+    second_location = ((0.0, 0.0), "US")
+    monkeypatch.setattr(place_lookup, "resolve_address", places.__getitem__)
+    monkeypatch.setattr(place_lookup, "GEOCODER_MIN_INTERVAL_MS", 0)
+    monkeypatch.setattr(server, "LOOKUP_NEXT_AT", 0)
+    road = {"type": "Feature", "properties": {"g": "new-road", "c": "trunk"},
+            "geometry": {"type": "LineString", "coordinates": [[0.002, -0.005], [0.002, 0.005]]}}
+    archive = path.parent / "fixture.sqlite"
+    road_store.write_roads(archive, RoadFile("fixture", "US", {"new-road": {"name": "New Road"}}, [road]), "fixture")
+    monkeypatch.setattr(prepared_catalog, "release_document", lambda *args: {})
+    monkeypatch.setattr(prepared_catalog, "ensure_archive", lambda *args: archive)
+    paused, resume = Event(), Event()
+    used = []
+
+    def wait_for_new_save():
+        paused.set()
+        assert resume.wait(5), "new location save did not finish"
+
+    def select(doc, point, country):
+        used.append((point, country))
+        if (point, country) == first_location and pause == "during-lookup":
+            wait_for_new_save()
+        return SimpleNamespace(center=point), "", {"file": "fixture.sqlite"} if (point, country) == second_location else None
+
+    monkeypatch.setattr(prepared_catalog, "select", select)
+    setup_roads = server.road_data.setup_roads
+
+    def lookup(*args, **kwargs):
+        if kwargs.get("expected_location") == first_location and pause == "before-read":
+            wait_for_new_save()
+        return setup_roads(*args, **kwargs)
+
+    monkeypatch.setattr(server.road_data, "setup_roads", lookup)
+
+    def save(client, name):
+        state = bootstrap(client)
+        return client.post("/api/onboarding/location", base_url=BASE, headers=ORIGIN,
+                           json={"query": name, "revision": state["revision"], "setup_nonce": state["nonce"]})
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(save, c, "first")
+        try:
+            assert paused.wait(5), "first location save did not reach the lookup"
+            newer = save(server.app.test_client(), "second")
+            assert newer.status_code == 200 and newer.get_json()["road_lookup"] == "written"
+        finally:
+            resume.set()
+        stale = first.result(timeout=5)
+
+    saved = tomllib.loads(path.read_text())
+    assert saved["place"]["name"] == "Second"
+    assert [road["name"] for road in saved.get("roads", [])] == ["New Road"]
+    assert stale.status_code == 409
+    assert server.road_data.read_outcome(path.parent / "road-data") == "found"
+    if pause == "during-lookup":
+        assert used == [first_location, second_location]
+    else:
+        assert used == [second_location]
 
 
 def test_indoor_only_location_uses_the_shared_measured_outdoor_selection(home, monkeypatch):

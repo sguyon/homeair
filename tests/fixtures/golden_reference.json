@@ -354,6 +354,7 @@
       "num": "4",
       "profile": "sinus",
       "score": 2.0,
+      "severity": "warn",
       "unit": "of 5",
       "why": "Tree pollen sets off sneezing and a stuffy nose for allergic sinuses. Today it’s 4 of 5. Keep the windows shut, open one only briefly when CO₂ is high, and shower after time outside. The line is 2 (Allergies); the default is 3."
      },
@@ -382,6 +383,7 @@
       "num": "25",
       "profile": "runner",
       "score": 1.6666666666666667,
+      "severity": "warn",
       "unit": "µg/m³",
       "why": "Fine particles reach deep into the lungs. The line is 15, WHO’s guideline for a 24-hour average, used here for any hour. The southeast wind carries BQE rush-hour fumes onto the block. The forecast is Open-Meteo’s prediction for the wider area, scaled to what your backyard monitor measured over the last day."
      },
@@ -407,6 +409,7 @@
       "num": "1,240",
       "profile": "toddler",
       "score": 1.55,
+      "severity": "warn",
       "unit": "ppm",
       "why": "Above 800 the air feels stale, and focus and sleep can suffer. It’s been over 800 since 3 PM. Do it before 5 PM, when the rush fumes arrive."
      }
@@ -1328,6 +1331,7 @@
       "num": "4",
       "profile": "sinus",
       "score": 2.0,
+      "severity": "warn",
       "unit": "of 5",
       "why": "Tree pollen sets off sneezing and a stuffy nose for allergic sinuses. Today it’s 4 of 5. Keep the windows shut, open one only briefly when CO₂ is high, and shower after time outside. The line is 2 (Allergies); the default is 3."
      },
@@ -1352,6 +1356,7 @@
       "num": "1,240",
       "profile": "toddler",
       "score": 1.55,
+      "severity": "warn",
       "unit": "ppm",
       "why": "Above 800 the air feels stale, and focus and sleep can suffer. It’s been over 800 since yesterday 10 PM."
      },
@@ -1378,6 +1383,7 @@
       "num": "64",
       "profile": "sinus",
       "score": 1.0666666666666667,
+      "severity": "warn",
       "unit": "%",
       "why": "Above 60%, mold and dust mites grow, which is hard on sinuses. Outside is wetter (85%), so a window won’t dry the room. The AC’s dry mode works too. Stop at 55%."
      }

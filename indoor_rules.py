@@ -154,7 +154,7 @@ def evaluate(cfg, indoor, outdoor, now, window_veto=None):
         items.append(
             {
                 "id": "indoor_pm",
-                "score": pm / limits["pm"],
+                "score": profile_rules.upper_line_score(pm, limits["pm"]),
                 "forecast": False,
                 "label": "PM2.5 inside",
                 "key": "in",

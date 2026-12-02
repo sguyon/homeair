@@ -1107,6 +1107,27 @@ test('loadRead explicitly distinguishes fresh, unchanged, cached, missing and fa
   }
 });
 
+test('an unavailable analysis preserves the last Summary and its expiry as a failed refresh', async () => {
+  const src = readFileSync(new URL('static/app.js', root), 'utf8');
+  const body = src.slice(src.indexOf('async function loadRead('), src.indexOf('// ── Refresh'));
+  const earlier = { summary: { items: [], valid_until: '2026-11-29T19:00:00Z' } };
+  const state = { read: earlier, readAt: 1, readKey: 'prior' };
+  const shown = [], saved = [];
+  const env = {
+    state, readPayload: () => ({}), readKey: () => 'new',
+    setBusy() {}, setPhase() {}, busyCount: 0, syncSkyAir() {},
+    getJSON: async () => ({ summary: null, status: 'unavailable' }),
+    renderRead: (...args) => shown.push(args), store: { set: read => saved.push(read), get: () => null },
+    revealNext: false, readSig: () => 'new', shownSig: 'prior', $: () => ({ innerHTML: '' }), settle() {},
+    navigator: { onLine: true }, console: { error() {} },
+  };
+  const loadRead = new Function(...Object.keys(env), body + '\nreturn loadRead;')(...Object.values(env));
+  assert.deepEqual(await loadRead(true), { freshSummary: null });
+  assert.deepEqual(state, { read: earlier, readAt: 1, readKey: 'prior' });
+  assert.deepEqual(shown, [[earlier, true, 'failed']]);
+  assert.deepEqual(saved, []);
+});
+
 test('an empty dashboard cannot restore a cached all-clear when analysis fails', async () => {
   const src = readFileSync(new URL('static/app.js', root), 'utf8');
   const body = src.slice(src.indexOf('async function loadRead('), src.indexOf('// ── Refresh'));

@@ -44,10 +44,10 @@ curl -s "${HOME_AIR_URL:-http://localhost:5555}/api/agent/history?hours=12&where
 
 In `read`:
 
-- `read.actions`: the ranked things to do. Each has `action` (what), `when` (timing, in the home's clock), `value`, `vs_limit` and `why`. The first one matters most.
+- `read.actions`: the things to do, in dashboard order. Each has `action` (what), `when` (timing, in the home's clock), `value`, `vs_limit`, `why` and `severity` (`warn` or `bad`).
 - `read.all_clear: true`: nothing to do right now.
 - `read.profiles`: how the air suits the selected people (Kids, Asthma, Allergies, Over 65, Runner), with a state and a why.
-- `read.status`: `good`, `warn` or `bad`, the worst of the actions.
+- `read.status`: `good` when clear, `warn` or `bad` for the worst action, `muted` when current readings are needed, or `unavailable` when the summary could not be written. For `unavailable`, use `read.why` and do not present the absence of actions as an all clear.
 - Units: PM2.5 in ug/m3, CO2 in ppm, humidity %, temperature in Celsius (convert if the user thinks in Fahrenheit; `home.temp_unit` is what the page shows).
 
 `inputs`: what the answer is built from (`indoor`, `outdoor`, `weather`, `pollen`, `smoke`, `road`), each with `status` (`ok`, `stale`, `missing`, or `off` when the household doesn't use it), `source`, and `why` when it is missing ("no pollen key", "no answer").

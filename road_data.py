@@ -292,7 +292,7 @@ def _config_at(config_path, place, stored_country):
     try:
         text = Path(config_path).read_text(encoding="utf-8")
         raw = tomllib.loads(text)
-        if _exact_place(raw) != place or _country(raw) != stored_country:
+        if location_identity(raw) != (place, stored_country):
             raise _Moved
     except (UnicodeError, tomllib.TOMLDecodeError):
         raise ConfigError("config.toml can't be read") from None
@@ -305,29 +305,39 @@ def _country(raw):
     return code if isinstance(code, str) and re.fullmatch("[A-Z]{2}", code) else None
 
 
+def location_identity(raw):
+    """The precise saved point and country used to select roads."""
+    return _exact_place(raw), _country(raw)
+
+
+def _moved_result():
+    return SetupResult(
+        TILES_UNAVAILABLE,
+        ["Roads: the saved place changed during lookup. Run ./homeair setup again."],
+    )
+
+
 def _write_roads(
     config_path: Path,
     entries: list[dict],
     place: tuple[float, float],
-    lock,
     *,
     stored_country=None,
     before_write=None,
 ):
-    """Write the auto roads under the lock, only if the config still names the same place."""
-    with lock:
-        text = _config_at(config_path, place, stored_country)
-        new = set_auto_roads(text, entries)
-        if new != text:
-            load_config(
-                {"CONFIG_TOML": new}
-            )  # never write a file the app can't start with
-        if before_write is not None:
-            before_write()
-        if new == text:
-            return
-        backup_config(config_path)
-        replace_text(config_path, new)
+    """With the save lock held, write only if the config still names the same place."""
+    text = _config_at(config_path, place, stored_country)
+    new = set_auto_roads(text, entries)
+    if new != text:
+        load_config(
+            {"CONFIG_TOML": new}
+        )  # never write a file the app can't start with
+    if before_write is not None:
+        before_write()
+    if new == text:
+        return
+    backup_config(config_path)
+    replace_text(config_path, new)
 
 
 def _near_unknown(lat, lon, data):
@@ -392,32 +402,28 @@ def _prepared_setup(config_path, place, country, stored_country, folder, get, lo
                 "Roads: couldn't get the road data; Home Air on this computer tries again at its next start, at most once a day."
             ],
         )
-    try:
-        _write_roads(
-            config_path,
-            found,
-            place,
-            lock,
-            stored_country=stored_country,
-            before_write=(lambda: mark_pending(folder))
-            if result.status == "failed"
-            else None,
-        )
-    except _Moved:
-        return SetupResult(
-            TILES_UNAVAILABLE,
-            [
-                "Roads: the saved place changed during lookup. Run ./homeair setup again."
-            ],
-        )
-    except (OSError, ConfigError):
-        record_outcome(folder, TILES_UNAVAILABLE)
-        return SetupResult(
-            TILES_UNAVAILABLE, ["Roads: the settings couldn't be saved."]
-        )
-    if result.status != "failed":
-        clear_pending(folder)
-        record_outcome(folder, "found" if found else result.status)
+    # Keep the outcome and retry marker with the same location as the road write.
+    with lock:
+        try:
+            _write_roads(
+                config_path,
+                found,
+                place,
+                stored_country=stored_country,
+                before_write=(lambda: mark_pending(folder))
+                if result.status == "failed"
+                else None,
+            )
+        except _Moved:
+            return _moved_result()
+        except (OSError, ConfigError):
+            record_outcome(folder, TILES_UNAVAILABLE)
+            return SetupResult(
+                TILES_UNAVAILABLE, ["Roads: the settings couldn't be saved."]
+            )
+        if result.status != "failed":
+            clear_pending(folder)
+            record_outcome(folder, "found" if found else result.status)
     return result
 
 
@@ -452,12 +458,14 @@ def setup_roads(
     lock=None,
     *,
     country=None,
+    expected_location=None,
     tile_catalog=None,
 ):
     """Look up the saved place using one pinned catalog. Downloads run outside the write lock.
 
     A developer-supplied catalog must match that same release; it cannot introduce another format.
-    Same-place roads keep their switches. Move writes recheck the exact place and country.
+    A browser save supplies the exact point and country it initiated. Check that identity
+    before starting and again before writing. Same-place roads keep their switches.
     """
     from prepared_catalog import RELEASE_VERSION, RELEASES, SAVED_PACKAGE
     from prepared_transport import _verified
@@ -470,9 +478,13 @@ def setup_roads(
             "failed",
             ["Roads: config.toml can't be read, so the roads weren't looked up."],
         )
-    stored_country = _country(raw)
-    country = country or stored_country
-    place = _exact_place(raw)
+    place, stored_country = location_identity(raw)
+    if expected_location is not None:
+        if (place, stored_country) != expected_location:
+            return _moved_result()
+        country = stored_country
+    else:
+        country = country or stored_country
     if place is None:
         return SetupResult("none", [])
     folder = data_dir(config_path, create=False)

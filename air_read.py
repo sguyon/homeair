@@ -434,13 +434,17 @@ def safe_summary(inputs):
 
 def summary_fields(card):
     """Legacy read fields project the same canonical card, including browser expiry updates."""
-    card = card or {}
+    if card is None:
+        return {'status': 'unavailable', 'why': 'The air summary is unavailable right now.',
+                'also': [], 'profiles': [], 'limits': {}}
     items, missing = card.get('items') or [], card.get('incomplete') or []
+    # Keep the card's order. The legacy headline and status describe the most severe action.
+    head = next((item for item in items if item['severity'] == 'bad'), items[0] if items else None)
     return {
-        'status':'warn' if items else 'muted' if missing or card.get('expired') else 'good',
-        'why':items[0]['why'] if items else 'No current reading for: ' + ', '.join(missing) + '.' if missing else
+        'status':head['severity'] if head else 'muted' if missing or card.get('expired') else 'good',
+        'why':head['why'] if head else 'No current reading for: ' + ', '.join(missing) + '.' if missing else
               'Readings need a refresh.' if card.get('expired') else 'Every reading is inside its limit.',
-        'also':[{'text':item['action']['text'],'why':item['why'],'tone':'warn'} for item in items[1:]],
+        'also':[{'text':item['action']['text'],'why':item['why'],'tone':item['severity']} for item in items if item is not head],
         'profiles':[{'id':person['id'],'name':person['name'],
                      'metric':{'toddler':'co2','sinus':'humidity','over65':'temperature'}.get(person['id'],'pm'),
                      'tone':'muted' if person['ok'] is None else 'good' if person['ok'] else 'warn',
@@ -520,7 +524,7 @@ def build_air_read(payload):
     # the new card: items, profiles and the day chart, all from the rules (summary.py)
     summary_in = summary_inputs(payload, co2, rh, rh_out, t_in, t_out, pm_out, pts_in, pts_out, now, source)
     result["summary"] = safe_summary(summary_in)
-    card = result['summary'] or {}
+    card = result['summary']
     result.update(summary_fields(card))
     if payload.get('expiry_updates') is True and card:
         result['summary_updates'] = summary_expiry_updates(summary_in, card)

@@ -4,6 +4,8 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 import agent_tools
 import server
 import sources
@@ -64,6 +66,86 @@ def test_answer_has_readings_but_no_token_coordinates_or_serial(client, monkeypa
     text = json.dumps(result)
     for secret in ("SECRET123", "84fce6", "3.7.0", "39.95", "75.16", "serialno", "latitude"):
         assert secret not in text, secret
+
+
+@pytest.fixture
+def live_readings(client, monkeypatch):
+    monkeypatch.setattr(server, "MODE", "live")
+    monkeypatch.setattr(sources, "smoke_status", lambda: sources.no_smoke())
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(sources, "local_now", lambda here=None: now.astimezone(server.HOME_TZ))
+    at = now.isoformat()
+    rows = [
+        {"locationId": 1, "locationName": "Bedroom", "locationType": "indoor", "via": "cloud",
+         "timestamp": at, "rco2": 1200, "pm02": 4, "rhum": 55, "atmp": 21},
+        {"locationId": 2, "locationName": "Yard", "locationType": "outdoor", "via": "cloud",
+         "timestamp": at, "pm02": 4, "rhum": 55, "atmp": 21},
+    ]
+    monkeypatch.setattr(sources, "home_rows", lambda force=False: (rows, {"state": "fresh", "age": 0}))
+    return rows
+
+
+def agent_read(client):
+    http = client.get("/api/agent/now")
+    assert http.status_code == 200
+    result = rpc(client, "tools/call", {"name": "home_air_now", "arguments": {}}).get_json()["result"]
+    assert result["isError"] is False
+    assert result["structuredContent"]["read"] == http.get_json()["read"]
+    return http.get_json()["read"]
+
+
+@pytest.mark.parametrize(("co2", "rh", "out_pm", "status", "actions"), [
+    (1200, 55, 4, "warn", [("CO₂ inside", "warn")]),
+    (1500, 55, 4, "warn", [("CO₂ inside", "warn")]),
+    (1501, 12, 4, "bad", [("Humidity inside", "warn"), ("CO₂ inside", "bad")]),
+    (700, 55, 44, "bad", [("PM2.5 outside", "bad")]),
+])
+def test_agent_reports_the_worst_action_without_reordering_summary(client, live_readings, co2, rh, out_pm, status, actions):
+    indoor, outdoor = live_readings
+    indoor.update(rco2=co2, rhum=rh)
+    outdoor["pm02"] = out_pm
+    read = agent_read(client)
+    assert read["status"] == status
+    # Traffic can be an extra warning at this synthetic location. It doesn't change the other actions' order or severity.
+    assert [(a["what"], a["severity"]) for a in read["actions"] if a["what"] != "Traffic"] == actions
+    assert read["all_clear"] is False
+
+
+@pytest.mark.parametrize(("out_pm", "other"), [
+    (34, ("Humidity inside", "warn")),
+    (40, ("PM2.5 outside", "bad")),
+])
+def test_agent_keeps_severe_actions_when_more_than_three_actions_compete(client, live_readings, out_pm, other):
+    from dataclasses import replace
+
+    indoor, outdoor = live_readings
+    indoor.update(rco2=1501, rhum=8, atmp=14)
+    outdoor["pm02"] = out_pm
+    before = server.CFG
+    server.use_config(replace(before, profiles={"over65": True}))
+    try:
+        read = agent_read(client)
+    finally:
+        server.use_config(before)
+    assert read["status"] == "bad"
+    assert [(item["what"], item["severity"]) for item in read["actions"]] == [
+        ("Temperature inside", "warn"), other, ("CO₂ inside", "bad"),
+    ]
+
+
+def test_agent_reports_unavailable_analysis_without_an_all_clear(client, live_readings, monkeypatch):
+    import summary
+
+    def fail(**inputs):
+        raise ValueError("Synthetic analysis failure")
+
+    monkeypatch.setattr(summary, "build_summary", fail)
+    analyzer = client.post("/api/analyze", json={"format": "read"}).get_json()
+    assert analyzer["status"] == "unavailable" and analyzer["summary"] is None
+    read = agent_read(client)
+    assert read["status"] == "unavailable"
+    assert read["all_clear"] is False and read["actions"] == []
+    assert "unavailable" in read["why"].lower() and read["written_at"] is None
 
 
 def test_agent_history_works_without_a_cloud_id(wifi, monkeypatch, tmp_path):

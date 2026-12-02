@@ -100,6 +100,11 @@ def override_note(cfg, profile):
     return " ".join(notes)
 
 
+def upper_line_score(value, limit):
+    """Rank an upper-line warning. A zero line has no ratio, so rank by the amount above it."""
+    return value / limit if limit else 1 + value
+
+
 def line_note(key, lines):
     row = lines[key]
     if row["source"] == "household":

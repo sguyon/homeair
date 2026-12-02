@@ -200,7 +200,8 @@ def now(fetch, settings):
     rows = _entries(got["rows"])
     i, o, read = got["indoor"], got["outdoor"], got["read"]
     summary = read.get("summary") or {}
-    items = [{"what": it.get("label"), **_value(it), "vs_limit": it.get("ctx"),
+    unavailable = read.get("status") == "unavailable"
+    items = [{"what": it.get("label"), **_value(it), "vs_limit": it.get("ctx"), "severity": it.get("severity"),
               "action": (it.get("action") or {}).get("text"), "when": (it.get("action") or {}).get("when"),
               "why": it.get("why"), **_roads(it)} for it in summary.get("items") or []]
     profiles = [{k: p.get(k) for k in ("name", "state", "ok", "why")} for p in summary.get("profiles") or []]
@@ -218,7 +219,9 @@ def now(fetch, settings):
         if r:          # an assistant took the placeholders 1 and 2 for the demo's (23 Nov)
             r.pop("id", None)
     return {"home": _home(settings), "units": UNITS, "readings": {"indoor": i, "outdoor": o},
-            "read": {"status": read.get("status"), "written_at": read.get("clock"), "all_clear": summary.get("all_clear"),
+            "read": {"status": read.get("status"), "written_at": None if unavailable else read.get("clock"),
+                     "all_clear": False if unavailable else summary.get("all_clear"),
+                     **({"why": read["why"]} if unavailable else {}),
                      'incomplete': summary.get('incomplete') or [], 'limits': read.get('limits') or {},
                      "source_line": _source_line(i, "indoor", settings) or _source_line(o, "outdoor", settings),
                      "actions": items, "profiles": profiles},

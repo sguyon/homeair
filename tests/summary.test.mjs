@@ -57,6 +57,16 @@ test('an empty-home Summary still plots a temperature forecast when one is avail
   assert.match(chart.innerHTML, /11°C/);
 });
 
+test('the chart draws measured particles across a zero household limit', () => {
+  const { chart, render } = summaryPage(true);
+  render({ ...emptySummary, empty_home: false, timeline: {
+    ...emptySummary.timeline, limits: { co2: 800, rh: 60, pm: 0 },
+    pm: { past: [['2026-11-29T13:00:00Z', 0], ['2026-11-29T14:00:00Z', 4]], fc: [] },
+  } });
+  assert.match(chart.innerHTML, /PM2.5 outside/);
+  assert.doesNotMatch(chart.innerHTML, /NaN|Infinity/);
+});
+
 test('a saved summary expires on the server deadline or changed household, regardless of JSON key order', () => {
   const { summaryCurrent } = require('../static/summary.js');
   const app = { profiles: { asthma: true, runner: false }, limits: { pm: 9, co2: 800 }, appliances: ['dehumidifier'], stove: null };
