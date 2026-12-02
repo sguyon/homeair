@@ -7,13 +7,16 @@ The progress file never contains a location, credential or monitor identity.
 import json
 import math
 import os
+import re
 import tempfile
+import tomllib
 from pathlib import Path
 import roads
 import publicmap
 import phrases
 
-from config import APPLIANCES, PROFILES, ConfigError, public_view, set_keys
+from config import APPLIANCES, PROFILES, ConfigError, monitor_name, public_view, set_keys, set_monitor_keys
+from place_lookup import EXACT_DECIMALS
 
 PROGRESS_NAME = "onboarding-state.json"
 STEPS = ("location", "profiles", "monitors")
@@ -253,34 +256,38 @@ class Candidates:
             return item[2]
 
 
-def location_moved(text, place):
+def place_table(raw):
+    """A missing table can be added. A different TOML type cannot become a location."""
+    saved = raw.get("place", {})
+    if not isinstance(saved, dict):
+        raise ConfigError("config.toml: place must be a [place] table.")
+    return saved
+
+
+def _location_moved(old, place):
     """Compare local exact points, never the rounded runtime projection."""
-    import tomllib
-    from place_lookup import EXACT_DECIMALS
-    old = tomllib.loads(text).get('place') or {}
     previous = tuple(round(old[key], EXACT_DECIMALS) for key in ('lat','lon')) if all(type(old.get(key)) in (int,float) for key in ('lat','lon')) else None
     point = tuple(round(value, EXACT_DECIMALS) for value in (place.lat,place.lon))
     return previous != point or bool(old.get('country') and old['country'] != place.country)
 
 
+def _indoor_only(place):
+    return monitor_name(place, "indoor") is not None and monitor_name(place, "outdoor") is None
+
+
 def needs_outdoor_source(text, place):
     """First place or move for an indoor-only home; keep a same-place explicit source."""
-    import tomllib
     raw = tomllib.loads(text)
-    old = raw.get('place') or {}
-    return bool(old.get('indoor') and not old.get('outdoor') and
-                (location_moved(text, place) or not (raw.get('sources') or {}).get('outdoor_from')))
+    old = place_table(raw)
+    return bool(_indoor_only(old) and
+                (_location_moved(old, place) or not (raw.get('sources') or {}).get('outdoor_from')))
 
 
 def location_patch(text, place, outdoor_source=None):
     """A new confirmed place, keeping household/monitors and removing old location-derived facts."""
-    import re
-    import tomllib
-    from config import set_monitor_keys
-
     raw = tomllib.loads(text)
-    old = raw["place"]
-    moved = location_moved(text, place)
+    old = place_table(raw)
+    moved = _location_moved(old, place)
     if moved:
         # Roads and seasonal tables describe the old location, including manually supplied ones.
         lines, skip = [], False
@@ -311,19 +318,18 @@ def location_patch(text, place, outdoor_source=None):
     )
     text = set_keys(text, "place", values)
     sources = raw.get("sources") or {}
+    indoor_only = _indoor_only(old)
     if moved and isinstance(sources.get("outdoor_from"), int):
         text = set_keys(
             text,
             "sources",
             {
                 "outdoor_from": "area"
-                if old.get("indoor") and not old.get("outdoor")
+                if indoor_only
                 else None
             },
         )
-    elif (
-        old.get("indoor") and not old.get("outdoor") and not sources.get("outdoor_from")
-    ):
+    elif indoor_only and not sources.get("outdoor_from"):
         text = set_keys(text, "sources", {"outdoor_from": "area"})
     if outdoor_source is not None:
         text = set_keys(text, 'sources', {'outdoor_from':outdoor_source})

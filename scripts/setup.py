@@ -277,91 +277,27 @@ def outdoor_source(lat, lon):
         return "model"
 
 
-def temp_unit(place):
-    """°F for a home in the US, °C elsewhere (decision 8): the unit the page starts in; a viewer can still switch."""
-    return "F" if place.country == "US" else "C"
-
-
-def build_config(place, monitors, profiles, outdoor):
-    values = {"name": place.name, "lat": place.lat, "lon": place.lon, "timezone": place.timezone}
-    if place.country:
-        values["country"] = place.country
-    for kind, row in monitors.items():
-        values[kind] = publicmap.plain_text(row.get("locationName") or kind)
-        values[kind + "_id"] = row["locationId"]
-    if place.country == "US" and place.zip:
-        values["pollen_zip"] = place.zip
-    if place.region:
-        values["region"] = place.region
-    lines = ["[place]", *(f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in values.items()),
-             "", "[profiles]", *(f"{key} = {str(key in profiles).lower()}" for key in PROFILES),
-             ]
-    lines += ["", "[home]", f"temp_unit = {json.dumps(temp_unit(place))}"]
-    if outdoor is not None or place.country != "US":
-        lines += ["", "[sources]"]
-        if outdoor is not None:
-            lines.append(f"outdoor_from = {json.dumps(outdoor)}")
-        if place.country != "US":
-            lines.append("smoke = false")
-    return "\n".join(lines) + "\n"
-
-
-def _reads(text):
-    try:
-        tomllib.loads(text)
-        return True
-    except tomllib.TOMLDecodeError:
-        return False
-
-
-def update_config(old, place, monitors, profiles, outdoor, profiles_asked):
-    """The config.toml text `old` with what a place with a token owns changed in place: the place, the chosen monitors
-    (and a home-server copy's serial and host when it is the same monitor), the outdoor source and the unit when none
-    is set, and the profiles only when asked for or absent. Every other line, the roads and the comments stay."""
-    raw = tomllib.loads(old)
-    values = {"name": place.name, "lat": place.lat, "lon": place.lon, "timezone": place.timezone}
-    for kind, row in monitors.items():
-        values[kind] = publicmap.plain_text(row.get("locationName") or kind)
-        values[kind + "_id"] = row["locationId"]
-    if place.country == "US" and place.zip:
-        values["pollen_zip"] = place.zip
-    if place.region:
-        values["region"] = place.region
-    text = config.set_keys(onboarding.location_patch(old, place), "place", values)
-    kept = kept_monitor_keys(old, monitors)
-    drop = {"place": {"country": place.country, **{k: None for k in ("pollen_zip", "region") if k not in values}}}
+def patch_account_monitors(text, place, monitors):
+    """Apply the terminal account choice. Keep local serial and host only for the same monitor."""
+    values = {}
     for kind in KINDS:
-        if kind in monitors:
-            drop[kind] = {f"{kind}_serial": None, f"{kind}_host": None, **kept.get(kind, {})}
-        else:
-            drop[kind] = {kind: None, f"{kind}_id": None, f"{kind}_serial": None, f"{kind}_host": None}
-    text = config.set_monitor_keys(text, drop)
-    if profiles_asked or "profiles" not in raw:
-        text = config.set_keys(text, "profiles", {key: key in profiles for key in PROFILES})
-    if "temp_unit" not in (raw.get("home") or {}):
-        text = config.set_keys(text, "home", {"temp_unit": temp_unit(place)})
-    if outdoor is not None:
-        text = config.set_keys(text, "sources", {"outdoor_from": outdoor})
-    if place.country and place.country != "US":
-        text = config.set_keys(text, "sources", {"smoke": False})
-    return text
-
-
-def kept_monitor_keys(old, monitors):
-    """What the rebuilt config.toml keeps of the old one's monitors, for config.set_monitor_keys: per kind its serial
-    (found on the Wi-Fi) and a home-server copy's host, when the account's monitor chosen for that kind is that one (the
-    same serial, or no serial in the account's row and the same id). {} when there is no old file or it can't be read."""
-    try:
-        place = tomllib.loads(old).get("place", {}) if old else {}
-    except tomllib.TOMLDecodeError:
-        return {}   # replaced whole, as before: a backup keeps it
-    out = {}
-    for kind, row in monitors.items():
+        row = monitors.get(kind)
+        keys = {kind: None, f"{kind}_id": None, f"{kind}_serial": None, f"{kind}_host": None}
+        values[kind] = keys
+        if row is None:
+            continue
+        keys.update({kind: publicmap.plain_text(row.get("locationName") or kind), f"{kind}_id": row["locationId"]})
         serial = str(place.get(f"{kind}_serial") or "").strip().lower()
         cloud = str(row.get("serialno") or "").strip().lower()
         if serial and (cloud == serial or (not cloud and place.get(f"{kind}_id") == row.get("locationId"))):
-            out[kind] = {f"{kind}_serial": serial, f"{kind}_host": place.get(f"{kind}_host") or None}
-    return out
+            keys.update({f"{kind}_serial": serial, f"{kind}_host": place.get(f"{kind}_host") or None})
+    return config.set_monitor_keys(text, values)
+
+
+def patch_location(text, place):
+    """Use the same location and outdoor-source rules as the browser, with terminal messages."""
+    source = outdoor_source(place.lat, place.lon) if onboarding.needs_outdoor_source(text, place) else None
+    return onboarding.location_patch(text, place, source), source
 
 
 READ_TRIES = 3          # reads of a found monitor before setup says it didn't answer: another program may be reading it (24 Nov)
@@ -465,28 +401,13 @@ def write_found(root, chosen, unit_country):
     return path
 
 
-def exact_place(place):
-    """The (lat, lon) of a parsed [place] as config.toml keeps it, or None when it has none."""
-    try:
-        return round(float(place["lat"]), EXACT_DECIMALS), round(float(place["lon"]), EXACT_DECIMALS)
-    except (KeyError, TypeError, ValueError):
-        return None
-
-
-def clear_moved_roads(text, previous, place):
-    """Never save automatic settings for the old address together with a new address."""
-    coords = round(place.lat, EXACT_DECIMALS), round(place.lon, EXACT_DECIMALS)
-    if exact_place(previous) != coords or (previous.get("country") and previous["country"] != place.country):
-        return config.set_auto_roads(text, [])
-    return text
-
-
-def find_roads_step(path, previous, country=None, env=os.environ, package_index=None):
-    """The home's roads, found from the exact place in config.toml and written there (road_data.setup_roads), and the
-    lines that say what was found. No question, and the exit code never depends on it: a failure is a line."""
+def find_roads_step(path, previous, place, env=os.environ, package_index=None):
+    """Look up the just-saved location; a later save must not receive these roads."""
+    country = place.country
+    location = ((place.lat, place.lon), country)
     try:
         local = token_setup.local_machine(env)
-        res = road_data.setup_roads(path, previous, get=requests.get, country=country,
+        res = road_data.setup_roads(path, previous, get=requests.get, expected_location=location,
                                    tile_catalog=package_index if local else None)
         if package_index is not None and not country:
             return ["Roads: no country was found for the place, so the local archive was not used.", *res.lines]
@@ -501,7 +422,7 @@ def find_roads_step(path, previous, country=None, env=os.environ, package_index=
 def parsed_place(text):
     """config.toml's [place], or a SetupError in one plain line when the file isn't valid TOML (never a traceback)."""
     try:
-        return tomllib.loads(text).get("place", {})
+        return onboarding.place_table(tomllib.loads(text))
     except tomllib.TOMLDecodeError as error:
         raise SetupError(f"config.toml can't be read ({error}). Fix that line, or move the file aside, then run setup again.") from None
 
@@ -634,20 +555,20 @@ def setup(args, env, root):
     rows = account_rows(token)
     monitors = choose_monitors(rows, args)
     place = resolve_place(args)
-    outdoor = outdoor_source(place.lat, place.lon) if "outdoor" not in monitors else None
     path = root / "config.toml"
     old = path.read_text(encoding="utf-8") if path.exists() else None
+    text = old if old is not None else ""
     try:
-        previous = exact_place(tomllib.loads(old).get("place", {})) if old is not None else None
+        raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
-        previous = None   # an old file that doesn't read is replaced below, as before
-    if old is None or not _reads(old):
-        text = config.set_monitor_keys(build_config(place, monitors, profiles, outdoor), kept_monitor_keys(old, monitors))
-    else:   # a config.toml that reads: updated in place, so the owner's roads, limits, profiles and comments stay
-        text = update_config(old, place, monitors, profiles, outdoor, args.profiles is not None)
+        text, raw = "", {}   # replace a file that doesn't parse, keeping the original in its backup
+    text = patch_account_monitors(text, onboarding.place_table(raw), monitors)
+    text, outdoor = patch_location(text, place)
+    previous, _ = road_data.location_identity(raw)
+    if args.profiles is not None or "profiles" not in raw:
+        text = config.set_keys(text, "profiles", {key: key in profiles for key in PROFILES})
+    else:
         profiles = [k for k, v in (tomllib.loads(text).get("profiles") or {}).items() if v is True]
-    if old is not None and _reads(old):
-        text = clear_moved_roads(text, parsed_place(old), place)
     cfg = load_config({"CONFIG_TOML": text}, root)
     if old != text:
         if old is not None:
@@ -657,7 +578,7 @@ def setup(args, env, root):
         else:
             path.write_text(text, encoding="utf-8")
     print(f"Home: {place.name}; timezone {place.timezone}")
-    print("\n".join(find_roads_step(path, previous, place.country, env,
+    print("\n".join(find_roads_step(path, previous, place, env,
                                    getattr(args, "road_package_index", None))))
     print(f"Who lives here: {', '.join(profiles) or 'none'}")
     print(f"Temperatures in °{cfg.temp_unit}" + (" (a US home)" if cfg.temp_unit == "F" else "") + ": change [home] temp_unit in config.toml to switch")
@@ -693,8 +614,7 @@ def set_home(args, profiles, env, root):
     place = None
     if args.address or args.lat is not None or args.lon is not None:
         place = resolve_place(args)
-        selected_source = outdoor_source(place.lat, place.lon) if not (current.get("outdoor_serial") or current.get("outdoor_id")) else None
-        text = onboarding.location_patch(text, place, selected_source)
+        text, _ = patch_location(text, place)
     load_config({"CONFIG_TOML": text}, root)   # a bad value stops here, before the file changes
     if text != old:
         backup = config.backup_config(path)
@@ -703,7 +623,8 @@ def set_home(args, profiles, env, root):
     if place is not None:
         print(f"Home: {place.name}; timezone {place.timezone}. The exact location stays in config.toml on this computer; "
               "what is sent for weather and pollen, and what the page shows, is rounded to about 1 km.")
-        print("\n".join(find_roads_step(path, exact_place(current), place.country, env,
+        previous, _ = road_data.location_identity({"place": current})
+        print("\n".join(find_roads_step(path, previous, place, env,
                                        getattr(args, "road_package_index", None))))
     if args.profiles is not None:
         print(f"Who lives here: {', '.join(profiles) or 'none'}")
@@ -1477,8 +1398,8 @@ def parser():
     ap.add_argument("--name", help="a correction to the area's name")
     ap.add_argument("--lat", type=float, help="latitude, together with --lon")
     ap.add_argument("--lon", type=float, help="longitude, together with --lat")
-    ap.add_argument("--road-package-index", type=Path, metavar="JSON",
-                    help="use a trusted local prepared road index with --address or --lat/--lon")
+    ap.add_argument("--road-package-index", type=Path, metavar="INDEX.JSON.GZ",
+                    help="use the locally saved compressed road catalog pinned by this Home Air version")
     ap.add_argument("--zip", help="a correction to a US ZIP code")
     ap.add_argument("--region", help="a correction to the city or region")
     ap.add_argument("--timezone", help="a correction using an IANA timezone name")

@@ -253,17 +253,17 @@ def test_default_versioned_packages_activate_and_restore_on_another_computer(tmp
     assert not (tmp_path/"road-data"/road_data.PENDING_NAME).exists()
 
 
-def test_changed_place_never_publishes_previous_automatic_roads():
+def test_location_patch_keeps_roads_only_for_the_same_place():
     import tomllib
-    from types import SimpleNamespace
-
-    from scripts.setup import clear_moved_roads
+    from onboarding import location_patch
+    from place_lookup import ResolvedPlace
 
     text = '''[place]
 name = "Public fixture"
 lat = 51.5
 lon = 0.01
 timezone = "UTC"
+country = "GB"
 
 [[roads]]
 name = "Previous automatic road"
@@ -271,14 +271,16 @@ found = "auto"
 on = false
 
 [[roads]]
-name = "Kept manual road"
+name = "Hand-set road"
 on = true
 '''
-    place = SimpleNamespace(lat=51.5, lon=0.01, country="GB")
-    assert clear_moved_roads(text, {"lat": 51.5, "lon": 0.01, "country": "GB"}, place) == text
-    for before in ({"lat": 51.51, "lon": 0.01, "country": "GB"}, {"lat": 51.5, "lon": 0.01, "country": "US"}):
-        result = tomllib.loads(clear_moved_roads(text, before, place))
-        assert [r["name"] for r in result["roads"]] == ["Kept manual road"]
+    def updated(lat, country):
+        place = ResolvedPlace(lat, 0.01, "Public fixture", "test", "fixture", country, timezone="UTC")
+        return tomllib.loads(location_patch(text, place))
+
+    assert updated(51.5, "GB")["roads"] == tomllib.loads(text)["roads"]
+    assert "roads" not in updated(51.5001, "GB")
+    assert "roads" not in updated(51.5, "US")
 
 
 def test_release_uses_one_exact_binary_github_redirect():

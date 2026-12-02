@@ -709,7 +709,7 @@ def _outdoor_from(sources_t: dict, place: Place, source: str) -> int | str | Non
     raise ConfigError(f"{source}: sources.outdoor_from must be a public monitor's id, \"area\" or \"model\"")
 
 
-def _monitor_name(p: dict, key: str) -> str | None:
+def monitor_name(p: dict, key: str) -> str | None:
     """A monitor's name from [place], or None when the line is missing or blank (blanking it is deleting it)."""
     name = str(p.get(key, ""))
     return name if name.strip() else None
@@ -804,8 +804,8 @@ def _parse(text: str, source: str, root: Path, demo: bool) -> Config:
         lat=round(_num(p["lat"], "place.lat", source), PLACE_DECIMALS) if given else None,
         lon=round(_num(p["lon"], "place.lon", source), PLACE_DECIMALS) if given else None,
         timezone=str(_need(p, "timezone", "place", source)),
-        indoor=_monitor_name(p, "indoor"),
-        outdoor=_monitor_name(p, "outdoor"),
+        indoor=monitor_name(p, "indoor"),
+        outdoor=monitor_name(p, "outdoor"),
         pollen_zip=str(p["pollen_zip"]) if p.get("pollen_zip") else None,
         region=_region(p.get("region"), source),
         indoor_id=_monitor_id(p, "indoor", source),

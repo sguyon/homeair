@@ -317,6 +317,73 @@ def test_accepts_public_source_suggestion(root, monkeypatch, capsys):
     assert home(root).outdoor_from == 9001
 
 
+@pytest.mark.parametrize(("token", "monitor", "source", "move", "expected"), [
+    pytest.param(token, monitor, source, move, expected, id=f"{label}-{'account' if token else 'terminal'}")
+    for label, monitor, source, move, expected in [
+        ("keep-area", "indoor", "area", False, "area"),
+        ("keep-public-monitor", "indoor", 9001, False, 9001),
+        ("replace-moved-monitor", "indoor", 9001, True, 9002),
+        ("find-missing-source", "indoor", None, False, 9002),
+        ("outdoor-no-lookup", "outdoor", None, False, None),
+        ("empty-no-lookup", None, None, False, None),
+    ] for token in ([False, True] if monitor else [False])
+])
+def test_terminal_location_uses_the_same_outdoor_source_policy(root, monkeypatch, capsys, token, monitor, source, move, expected):
+    saved = ('[place]\nname = "Old"\nlat = 40.7\nlon = -73.9\n'
+             'timezone = "America/New_York"\ncountry = "US"\n')
+    if monitor:
+        saved += f'{monitor} = "Monitor"\n'
+    if source is not None:
+        saved += f'[sources]\noutdoor_from = {json.dumps(source)}\n'
+    (root / "config.toml").write_text(saved)
+    point = (40.7001 if move else 40.7, -73.9)
+    place = setup.Place(*point, "Test home", "test", "test", "US", timezone="America/New_York")
+    monkeypatch.setattr(setup, "resolve_place", lambda *a, **k: place)
+    if token:
+        monkeypatch.setattr(setup, "account_rows", lambda token: [INDOOR if monitor == "indoor" else OUTDOOR])
+    calls = []
+    monkeypatch.setattr(setup.publicmap, "select_outdoor_source", lambda lat, lon: calls.append((lat, lon)) or 9002)
+    monkeypatch.setattr(setup, "find_roads_step", lambda *a, **k: [])
+    monkeypatch.setattr(setup.check_config, "main", lambda *a, **k: 0)
+
+    code, out = run(root, capsys, "--address", "Test home", env={"AIRGRADIENT_TOKEN": TOKEN} if token else {})
+    assert code == 0, out
+    assert home(root).outdoor_from == expected
+    assert calls == ([point] if expected == 9002 else [])
+
+
+@pytest.mark.parametrize("token", [False, True], ids=["terminal", "account"])
+@pytest.mark.parametrize("table", [False, True], ids=["absent", "invalid"])
+def test_terminal_location_can_add_an_absent_place_but_not_replace_a_scalar(root, monkeypatch, capsys, token, table):
+    path = root / "config.toml"
+    original = ('place = "not a table"\n' if table else "") + '[profiles]\nasthma = true # keep\n'
+    path.write_text(original)
+    monkeypatch.setattr(setup, "find_roads_step", lambda *a, **k: [])
+    monkeypatch.setattr(setup.check_config, "main", lambda *a, **k: 0)
+    code, out = run(root, capsys, "--address", "Denver", env={"AIRGRADIENT_TOKEN": TOKEN} if token else {})
+    if table:
+        assert code != 0 and "place" in out and "table" in out
+        assert path.read_text() == original
+    else:
+        assert code == 0, out
+        assert "asthma = true # keep" in path.read_text()
+        assert home(root).place.name == "Denver"
+
+
+@pytest.mark.parametrize("indoor", ["Room", " "], ids=["indoor-only", "no-monitor"])
+def test_terminal_location_treats_blank_monitor_names_as_absent(root, monkeypatch, capsys, indoor):
+    path = root / "config.toml"
+    path.write_text(f'[place]\ntimezone = "UTC"\nindoor = "{indoor}"\noutdoor = " "\n')
+    calls = []
+    monkeypatch.setattr(setup.publicmap, "select_outdoor_source", lambda *point: calls.append(point) or 9002)
+    monkeypatch.setattr(setup, "find_roads_step", lambda *a, **k: [])
+    monkeypatch.setattr(setup.check_config, "main", lambda *a, **k: 0)
+    code, out = run(root, capsys, "--address", "Denver", env={})
+    assert code == 0, out
+    assert home(root).outdoor_from == (9002 if indoor.strip() else None)
+    assert len(calls) == (1 if indoor.strip() else 0)
+
+
 def test_public_source_requests_rounded_place_but_ranks_from_exact(monkeypatch):
     # The exact home is east of the rounded centre: rounding the ranking would pick 9002 instead.
     place = setup.Place(40.7049, -73.9951, "Test home", "test", "test")
@@ -1473,6 +1540,32 @@ end=[1,20]
     assert all(old not in saved for old in ('10036','New York','Former road','Former season'))
     assert '# Preserve this home' in saved and cfg.profiles['asthma'] and cfg.temp_unit=='C'
     assert set(cfg.appliances)=={'dehumidifier'}
+
+
+def test_terminal_road_lookup_keeps_newer_saved_location(root, monkeypatch, capsys):
+    import prepared_catalog
+
+    newer = ('[place]\nname = "Newer home"\nlat = 51.5\nlon = 0.01\n'
+             'timezone = "UTC"\ncountry = "GB"\n\n'
+             '[[roads]]\nname = "Newer road"\nfound = "auto"\n')
+    lookup = setup.find_roads_step
+
+    def replace_before_lookup(path, *args, **kwargs):
+        path.write_text(newer)
+        return lookup(path, *args, **kwargs)
+
+    calls = []
+    def catalog(*args):
+        calls.append(args)
+        return {"format": "prepared-roads", "version": 1, "base": "https://example.test/roads", "files": []}
+
+    monkeypatch.setattr(setup, "find_roads_step", replace_before_lookup)
+    monkeypatch.setattr(prepared_catalog, "release_document", catalog)
+    monkeypatch.setattr(setup.check_config, "main", lambda *a, **k: 0)
+    code, out = run(root, capsys, "--address", "Denver")
+    assert code == 0, out
+    assert (root / "config.toml").read_text() == newer
+    assert calls == [] and "saved place changed during lookup" in out
 
 
 def test_widened_public_box_does_not_change_the_polar_pick(monkeypatch):
