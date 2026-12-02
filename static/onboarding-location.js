@@ -134,15 +134,18 @@
       lastRequest = performance.now(); requestPromise = null; if (pendingText) pumpSearch();
     }
   }
-  function typed() {
-    locationIntent++;
-    if (reveal) finishReveal();
-    selected = null; dirty = field.value !== savedLabel; searchVersion++; closeOptions(); searchStatus(); error(''); updateNext();
+  function scheduleSearch() {
     clearTimeout(debounce); pendingText = null;
     const query = field.value.trim();
     if (query.length < timing.min_chars || !writable() || busy) return;
     const job = { query: field.value, version: searchVersion };
     debounce = setTimeout(() => { if (document.activeElement === field) { pendingText = job; pumpSearch(); } }, timing.pause_ms);
+  }
+  function typed() {
+    locationIntent++;
+    if (reveal) finishReveal();
+    selected = null; dirty = field.value !== savedLabel; searchVersion++; closeOptions(); searchStatus(); error(''); updateNext();
+    scheduleSearch();
   }
   function keyboard(event) {
     if (event.key === 'Escape') { abandonSearch(); return; }
@@ -313,6 +316,9 @@
       field.value = savedLabel;
       field.addEventListener('input', typed); field.addEventListener('keydown', keyboard);
       field.addEventListener('blur', abandonSearch);
+      field.addEventListener('focus', () => {
+        if (!busy && !selected && field.value !== savedLabel) scheduleSearch();
+      });
       $('location-change').addEventListener('click', () => {
         if (busy || reveal || !writable()) return;
         locationIntent++; editing = true; updateNext(); field.focus({ preventScroll: true });
