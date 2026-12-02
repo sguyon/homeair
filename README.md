@@ -21,7 +21,7 @@ You need one or two AirGradient monitors (indoor, outdoor or both). Home Air rea
 Set up Home Air for my home by following the instructions here: https://raw.githubusercontent.com/sguyon/homeair/main/SETUP.md
 ```
 
-Home Air installs in a `homeair` folder where you open the agent (or `~/homeair` if that's inside another project). To choose another folder, name it in the prompt. If your installation used an earlier automatic-road format, follow the [fresh installation steps](docs/roads.md#moving-from-an-earlier-road-release).
+Home Air installs in a `homeair` folder where you open the agent (or `~/homeair` if that's inside another project). To choose another folder, name it in the prompt.
 
 The agent finds your monitors and opens your page, then asks a few questions about your home, most of them optional, and offers to add the skill for your coding agents. To run it on a home server (Docker) or a hosted server (Railway, for example): [DEPLOYMENT.md](DEPLOYMENT.md).
 

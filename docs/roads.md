@@ -18,11 +18,7 @@ Automatic road lookup needs the files from the [`data-v2`](https://github.com/sg
 
 Road geometry uses [OpenStreetMap](https://www.openstreetmap.org/copyright) via Geofabrik and BBBike. The derivative database is under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), © OpenStreetMap contributors. US traffic counts use [FHWA HPMS 2024](https://geodata.bts.gov/datasets/5e6a977c2d7c4ec1bdc82e684d3384f2/about), US public domain. New York City roadway speeds credit [NYC DOT, NYC Open Data](https://data.cityofnewyork.us/d/i4gi-tjb9). The London A102 southern approach has one historical 2024 count from the [UK Department for Transport](https://roadtraffic.dft.gov.uk/count-points/92178) under [OGL v3](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). See the release’s `ATTRIBUTION.md` and `sources.json`. The app does not query live congestion.
 
-Each Home Air version pins its road-data catalog. At the same place, supported data-v2 roads keep their package and switches. Earlier formats need a [fresh installation](#moving-from-an-earlier-road-release).
-
-## Moving from an earlier road release
-
-If you used an earlier automatic-road format, clone Home Air into a **new folder** and run `./homeair setup` there. If a coding agent runs setup, name the new folder explicitly and tell it not to reuse the linked installation. Keep the old folder private as a backup of your settings and history. The new setup does not import old automatic-road files or switches. Do not copy the old settings file over the new one.
+Each Home Air version pins its road-data catalog.
 
 The prepared format keeps road groups, line geometry in a spatial index, and optional observations attached to road pieces. Observations include a metric, value, year, source and method. A historical count is not a speed measurement, and adding an unsupported metric does not change Home Air’s timing rules.
 
@@ -101,7 +97,7 @@ Setup checks the compressed catalog against its pinned size and SHA-256 digest. 
 
 At startup a failed current-release lookup is retried locally at most once a day. Missing or corrupt packages referenced by saved settings can be restored on this computer, a home server or a hosted server using the pinned catalog. No newer package is silently substituted. Setup at the same place keeps the current roads and switches. `none` means covered with no main road within 1 km; `not_built` means the catalog has no coverage; a failed download remains a separate outcome.
 
-The application has no JSON-road fallback or intermediate-format migration. The frozen demo bundle is separate and does not need a household road download.
+The demo uses its own road bundle and does not need a household road download.
 
 ## Prepare source geometry for a road release
 

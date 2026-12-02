@@ -70,9 +70,9 @@ Privacy: alerts reach the phone through its push service, encrypted so the servi
 
 For Home Air on a hosted server, ask a coding agent to change that road’s `on` setting in `[[roads]]`, following [Change your home](../AGENTS.md#change-your-home) and [After changing config.toml](../AGENTS.md#after-changing-configtoml). The upload command rounds the place, converts automatic-road arcs to eight-point sectors and re-sends saved keys. Updating Home Air on a hosted server needs approval, as for other settings.
 
-Automatic lookup needs the data-v2 release files. See [Roads near your home](roads.md) for coverage, map controls, road selection and timing. If your installation used an earlier automatic-road format, follow the [fresh installation steps](roads.md#moving-from-an-earlier-road-release).
+Automatic lookup needs the data-v2 release files. See [Roads near your home](roads.md) for coverage, map controls, road selection and timing.
 
-A hand-set `[road]` still works with its saved `name`, `route` and `rush`. Setup at the same place keeps it. `toward` is optional. Home Air can compute the arc from the saved route.
+A hand-set `[road]` uses `name`, `route` and `rush`. Setup at the same place keeps it. `toward` is optional. Home Air can compute the arc from the saved route.
 
 Road-data downloads send the regional package name and requesting IP address, not home coordinates. [What road data and location details leave this computer](roads.md#privacy)
 
