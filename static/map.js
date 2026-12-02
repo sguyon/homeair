@@ -60,19 +60,13 @@ var NBMAP = (() => {
   const KM_PER_DEG = 111.1; // km per latitude degree, sufficient for a neighborhood drawing.
   let map = null, data = null, hoverId = null, loading = null, setupView = null, detailPhase = 2, revealRenderer = null;
   let actualData = null, illustration = null, illustrationKey = null, illustrationSignature = 'null';
-  let forecastFrames = [], forecastTime = null, dashboard3D = false, dashboardSwitch = 0;
-  // The timeline can show intermediate wind. Readings and advice use the nearest supplied hour.
-  const HOUR_MS = 3600000, MAX_HOUR_GAP_MS = HOUR_MS + 60000; // Do not draw across a missing hour.
-  const PLAY_PER_HOUR_MS = 1750; // 12 forecast hours play in roughly 21 seconds.
-  const SNAP_MS = 200; // Short ease-out to the nearest supplied timestamp.
+  let forecast = null, dashboard3D = false, dashboardSwitch = 0;
   const RASTER_PX = { phone: 640, wide: 896 }; // Bounded preview textures, reused for every fractional frame.
   const RASTER_CACHE_SIZE = 6; // Adjacent snapshots plus recent hours at predictable memory cost.
   const WIND_SPEED_REFERENCE_KMH = 12; // Reference for a gentle qualitative particle speed, not a scale.
   const WIND_SPEED_RANGE = [.65, 1.4]; // Keep the illustrative drift visible at both light and strong winds.
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let originTime = 0, cursorTime = 0, selectedIndex = 0, windVisual = null, railPoints = [];
-  let animation = 0, playing = false, mapInView = true, pointer = null, scaleKey = '', blockNativeUntil = 0;
-  let previousForecast = null, visualRange = null, renderedPins = null;
+  let renderedPins = null;
   const snapshotCache = new Map();
   let rasterEpoch = '', rasterKeys = ['', ''];
   let callout = null, anchorCache = null, setupFailureTimer;
@@ -99,9 +93,9 @@ var NBMAP = (() => {
       }))) || null : null;
     }
     // Only this map's render data changes; the page's actual context and saved settings remain untouched.
-    const hour = forecastFrames.find(row => row.time === forecastTime);
+    const hour = forecast?.selection?.chosen;
     data = setupView ? { ...actualData, wind: illustration?.wind ?? null, roads: illustration?.roads || [] }
-      : hour ? { ...actualData, roads: hour.roads, wind: Number.isFinite(hour.wind_speed) && Number.isFinite(hour.wind_direction) ? hour.wind_direction : null } : actualData;
+      : hour?.iso ? { ...actualData, roads: hour.scene.roads, wind: hour.scene.wind } : actualData;
     const signature = JSON.stringify(illustration);
     if (signature !== illustrationSignature) {
       illustrationSignature = signature;
@@ -574,10 +568,13 @@ var NBMAP = (() => {
         reset: () => { if (setupView) document.dispatchEvent(new Event('homeair-map-reveal-reset')); },
         color: () => hslToRgb(mapExhaust(skyColour(), theme())),
         windColor: () => (getComputedStyle(box).color.match(/[\d.]+/g)||[]).slice(0,3).map(Number),
-        plume: () => !setupView && $('nb-deck') ? forecastRaster(railPoints[selectedIndex]) :
+        plume: () => !setupView && $('nb-deck') ? forecastRaster(forecast?.selection?.chosen.scene) :
           canvas && frame ? {image:canvas,corners:plumeCorners(),signature:painted} : null,
-        visualWind: () => !setupView && $('nb-deck') ? windVisual?.from ?? data.wind : data.wind,
-        visualSpeed: () => !setupView && windVisual ? Math.max(WIND_SPEED_RANGE[0], Math.min(WIND_SPEED_RANGE[1], windVisual.kmh / WIND_SPEED_REFERENCE_KMH)) : 1,
+        visualWind: () => !setupView && $('nb-deck') ? forecast?.selection?.wind?.from ?? data.wind : data.wind,
+        visualSpeed: () => {
+          const wind = forecast?.selection?.wind;
+          return !setupView && wind ? Math.max(WIND_SPEED_RANGE[0], Math.min(WIND_SPEED_RANGE[1], wind.kmh / WIND_SPEED_REFERENCE_KMH)) : 1;
+        },
         air: () => ({ wind:data.wind, sources:roadList().map((road,i) => {
           const current=roadFlags(i);
           const kind=current ? plumeKind(current) : null;
@@ -605,7 +602,7 @@ var NBMAP = (() => {
         document.body.dataset.mapReady = 'loading';
         map.once('idle', () => { if (map.getLayer('bqe')) document.body.dataset.mapReady = '1'; });
         revealRenderer?.finish();
-        if (!playing) revealRenderer?.suspend();
+        if (!forecast?.playing) revealRenderer?.suspend();
         renderedPins = null; applyDashboardRaster(); updateDashboardControls();
       }
     });
@@ -644,36 +641,16 @@ var NBMAP = (() => {
     const row = document.querySelector(`#nb tr[data-id="${id}"]`); if (row) row.classList.add('hl');
   }
   const plumeSourceId = slot => slot ? 'plume-next' : 'plume';
-  const timesEqual = (a, b) => Math.abs(a - b) < 1;
-  const windAt = row => row && Number.isFinite(row.wind) && Number.isFinite(row.speed) ? { from: row.wind, kmh: row.speed } : null;
-  const clock = kind => new Intl.DateTimeFormat('en-US', { timeZone: APP.place?.timezone || 'UTC', ...kind });
-  const hourClock = clock({hour:'numeric'}), timeClock = clock({weekday:'short',hour:'numeric',minute:'2-digit'}),
-    dayClock = clock({month:'short',day:'numeric'}), hour24 = clock({hour:'numeric',hourCycle:'h23'});
-  const hourLabel = date => hourClock.format(date);
-  const timeLabel = date => timeClock.format(date).replace(',', '');
-  const sameDay = (a,b) => dayClock.format(a) === dayClock.format(b);
-  const duration = () => (railPoints.at(-1)?.at || originTime) - originTime;
-  const clampTime = at => Math.min(originTime + duration(), Math.max(originTime, at));
-  const nearestIndex = at => railPoints.reduce((best, row, i) =>
-    Math.abs(row.at - at) < Math.abs(railPoints[best].at - at) ? i : best, 0);
-
-  function railContext(at, nearest) {
-    if (timesEqual(railPoints[nearest].at, at) || reducedMotion.matches) return {lo:nearest, hi:nearest, blend:0};
-    const hi = railPoints.findIndex(row => row.at > at), lo = hi - 1;
-    const a = railPoints[lo], b = railPoints[hi];
-    if (!a || !b || !windAt(a.scene) || !windAt(b.scene) || b.at - a.at > MAX_HOUR_GAP_MS) return {lo:nearest, hi:nearest, blend:0};
-    return {lo, hi, blend:(at-a.at)/(b.at-a.at)};
-  }
-  function forecastRaster(row) {
-    if (!row) return null;
+  function forecastRaster(scene) {
+    if (!scene) return null;
     const colour = mapExhaust(skyColour(), theme());
     const epoch = JSON.stringify([colour, routeRevision, routePlace, $('nb-map').clientWidth < PHONE_PX, APP.roads]);
     if (epoch !== rasterEpoch) { rasterEpoch = epoch; snapshotCache.clear(); }
-    const key = JSON.stringify([row.scene.wind, row.scene.roads?.map(road => [road.index, plumeKind(road), road.reach_m, road.why])]);
+    const key = JSON.stringify([scene.wind, scene.roads?.map(road => [road.index, plumeKind(road), road.reach_m, road.why])]);
     if (snapshotCache.has(key)) {
       const result = snapshotCache.get(key); snapshotCache.delete(key); snapshotCache.set(key, result); return result;
     }
-    paintPlume(row.scene, true);
+    paintPlume(scene, true);
     const image = Object.assign(document.createElement('canvas'), { width:canvas.width, height:canvas.height });
     image.getContext('2d').drawImage(canvas, 0, 0);
     const result = {image, url:image.toDataURL('image/png'), corners:plumeCorners(), signature:rasterEpoch + key};
@@ -682,15 +659,16 @@ var NBMAP = (() => {
     return result;
   }
   function applyDashboardRaster() {
-    if (!map || !railPoints.length) return;
-    const {lo, hi, blend} = visualRange || {lo:0,hi:0,blend:0};
+    const selection = forecast?.selection;
+    if (!map || !selection) return;
+    const {lower, upper, blend} = selection;
     // Reuse one slot at every adjacent boundary. Only the offscreen slot needs an image swap.
     const opacity = [0,0];
     const rasters = [null,null];
-    for (const [index, alpha] of [[lo,1-blend],[hi,blend]]) {
-      if (index === hi && lo === hi && alpha === 0) continue;
-      const slot = index % 2;
-      rasters[slot] = forecastRaster(railPoints[index]);
+    for (const [point, alpha] of [[lower,1-blend],[upper,blend]]) {
+      if (point === upper && lower === upper && alpha === 0) continue;
+      const slot = point.index % 2;
+      rasters[slot] = forecastRaster(point.scene);
       opacity[slot] = alpha;
     }
     for (let slot = 0; slot < 2; slot++) {
@@ -705,47 +683,16 @@ var NBMAP = (() => {
     }
     map.triggerRepaint();
   }
-  function drawTicks() {
-    const ruler = $('nb-ruler');
-    if (!duration() || ruler.offsetWidth < 1) return;
-    const width = ruler.offsetWidth;
-    const signature = width + ':' + railPoints.map(row => row.at).join(',');
-    if (signature === scaleKey) return;
-    scaleKey = signature;
-    const ticks = $('nb-ticks'); ticks.replaceChildren();
-    const last = railPoints.at(-1), endText = sameDay(originTime,last.at) ? hourLabel(last.at) : timeLabel(last.at);
-    const endGuard = (endText.length * 7 + 14) / width;
-    let nearestLabel = 0;
-    const majorHours = width > 730 ? 3 : 6;
-    const minGap = width > 730 ? 104 : 65; // px between readable time labels.
-    for (const [i, row] of railPoints.entries()) {
-      const tick = document.createElement('i');
-      tick.className = 'nb-tick';
-      const ratio = (row.at-originTime)/duration();
-      const rollover = i && !sameDay(railPoints[i-1].at,row.at);
-      const label = i === 0 ? 'Now' : i === railPoints.length - 1 ? endText :
-        (ratio < 1-endGuard && (ratio-nearestLabel)*width > minGap && (rollover || Number(hour24.format(row.at)) % majorHours === 0)
-          ? (rollover ? timeLabel(row.at) : hourLabel(row.at)) : '');
-      tick.style.left = ratio * 100 + '%';
-      if (label) {
-        nearestLabel = ratio; tick.classList.add('major');
-        if (!i || i === railPoints.length-1) tick.dataset.edge = i ? 'end' : 'start';
-        const caption = document.createElement('span'); caption.textContent = label; tick.append(caption);
-      }
-      ticks.append(tick);
-    }
-  }
   function updateDashboardControls() {
     const deck = $('nb-deck'), actual = actualData;
     if (!deck || !actual || setupView) return;
-    const controls = $('nb-map-controls'), timeline = $('nb-timeline'), play = $('nb-map-motion'), slider = $('nb-forecast');
+    const controls = $('nb-map-controls');
     const unavailable = document.body.dataset.mapReady === 'none';
     const loaded = !unavailable && !!map?.getLayer('bqe');
     controls.hidden = !revealRenderer || !loaded;
     $('nb-view-2d').setAttribute('aria-pressed', String(!dashboard3D));
     $('nb-view-3d').setAttribute('aria-pressed', String(dashboard3D));
-    const hasFrames = duration() > 0;
-    const future = cursorTime > originTime + 1;
+    const future = !!forecast?.future;
     // Both exact-hour and fractional future positions must hide all measured pins.
     if (loaded && renderedPins !== future) {
       renderedPins = future;
@@ -754,7 +701,8 @@ var NBMAP = (() => {
       }
     }
     const keyRoad = $('nb-key-road'), keyPlume = $('nb-key-exhaust');
-    keyRoad.hidden = !loaded || !roadList().some(r => r.on);
+    const followed = roadList().some(r => r.on);
+    keyRoad.hidden = !loaded || !followed;
     keyPlume.hidden = !loaded || !data?.roads?.some(row => Number.isFinite(data.wind) && row.reach_m > 0 && plumeKind(row));
     keyPlume.querySelector('i').classList.toggle('away', !data?.roads?.some(row => plumeKind(row) === 'reach'));
     $('nb-key-public').hidden = !loaded || future || !actual.others.length;
@@ -764,109 +712,17 @@ var NBMAP = (() => {
     $('nb-key').hidden = [...$('nb-key').children].every(node => node.hidden);
     $('nb-readings-time').hidden = !future || (!actual.you && !actual.others.length);
 
-    timeline.hidden = !hasFrames;
-    play.disabled = !hasFrames || reducedMotion.matches || !loaded;
-    play.hidden = !hasFrames;
-    $('nb-now').hidden = !hasFrames;
-    $('nb-now').disabled = !future;
-    play.dataset.playing = String(playing);
-    const playLabel = playing ? 'Pause forecast' : 'Play forecast';
-    if ($('nb-play-label').textContent !== playLabel) $('nb-play-label').textContent = playLabel;
-    $('nb-motion-note').hidden = !reducedMotion.matches || !hasFrames;
-    $('nb-deck').dataset.time = timeline.dataset.time = future ? 'forecast' : 'now';
-    const note = $('nb-timeline-note');
-    const between = hasFrames && !timesEqual(cursorTime, railPoints[selectedIndex]?.at);
-    const arrival = between ? 'Using the ' + (selectedIndex ? hourLabel(railPoints[selectedIndex].at) : 'current') + ' estimate.' : '';
-    const motionTime = between ? 'Preview · ' : '';
-    // Keep fractional labels honest without inserting a new row and shifting the card.
-    $('nb-forecast-time').dataset.source = arrival;
-    note.hidden = hasFrames || !roadList().some(row => row.on);
-    if (!note.textContent) note.textContent = 'Forecast hours unavailable.';
-    if (!hasFrames) return;
-    slider.max = duration();
-    slider.value = cursorTime - originTime;
-    const label = (future ? motionTime : 'Now · ') + timeLabel(cursorTime);
-    const output = $('nb-forecast-time');
-    if (label !== output.textContent) output.textContent = label;
-    slider.setAttribute('aria-valuetext', label + (arrival ? '. ' + arrival : ''));
-    slider.dataset.sourceHour = railPoints[selectedIndex]?.iso || 'now';
-    const ruler = $('nb-ruler');
-    ruler.style.setProperty('--nb-position', (100 * (cursorTime-originTime) / duration()) + '%');
-    ruler.style.setProperty('--nb-bubble', (label.length * 7.25 + 13) + 'px');
+    forecast?.render({ loaded, followed });
   }
   function dashboardWords() {
-    const source = railPoints[selectedIndex];
-    if (source && typeof renderRoadWords === 'function') renderRoadWords(data.roads, windAt(source.scene), forecastTime);
+    const current = forecast?.selection;
+    if (current && typeof renderRoadWords === 'function') renderRoadWords(data.roads, current.chosenWind, current.chosen.iso);
   }
-  function selectCursor(at, force = false) {
-    if (!railPoints.length) return;
-    cursorTime = clampTime(at);
-    const next = nearestIndex(cursorTime), chosen = railPoints[next], changed = selectedIndex !== next || force;
-    selectedIndex = next;
-    visualRange = railContext(cursorTime, next);
-    const {lo,hi,blend} = visualRange, a = windAt(railPoints[lo].scene), b = windAt(railPoints[hi].scene);
-    // Only the moving illustration sees intermediate wind. The copy and all advice keep the chosen frame.
-    const turn = a && b ? ((b.from - a.from + 540) % 360) - 180 : 0;
-    windVisual = a && b ? {from:(a.from + turn*blend + 360)%360, kmh:a.kmh+(b.kmh-a.kmh)*blend} : windAt(chosen.scene);
-    if (changed) {
-      forecastTime = chosen.iso;
-      updateIllustration(); dashboardWords();
-    }
+  function drawForecast(changed) {
+    if (changed) { updateIllustration(); dashboardWords(); }
     if (map?.getLayer('plume-next')) applyDashboardRaster();
     if (changed) revealRenderer?.refresh();
     updateDashboardControls();
-  }
-  function stopPlay(settle = false) {
-    if (animation) cancelAnimationFrame(animation);
-    const wasPlaying = playing;
-    animation = 0; playing = false;
-    if (wasPlaying) revealRenderer?.suspend();
-    if (settle && railPoints.length) settleTo(railPoints[nearestIndex(cursorTime)].at, false);
-    else updateDashboardControls();
-  }
-  function settleTo(to, animate = true) {
-    const from = cursorTime;
-    if (!animate || timesEqual(from,to) || reducedMotion.matches || !mapInView || document.hidden) return selectCursor(to);
-    const started = performance.now();
-    const tick = now => {
-      const t = Math.max(0, Math.min(1,(now-started)/SNAP_MS));
-      const ease = 1 - Math.pow(1-t,3);
-      selectCursor(t === 1 ? to : from + (to-from)*ease);
-      animation = t < 1 ? requestAnimationFrame(tick) : 0;
-    };
-    animation = requestAnimationFrame(tick);
-  }
-  function startPlay() {
-    if (reducedMotion.matches || !duration() || !mapInView || document.hidden) return;
-    stopPlay();
-    const end = railPoints.at(-1).at;
-    if (timesEqual(cursorTime,end)) selectCursor(originTime);
-    const from = cursorTime, started = performance.now();
-    playing = true;
-    revealRenderer?.resume(); updateDashboardControls();
-    const tick = now => {
-      const at = Math.min(end,from + (now-started)*HOUR_MS/PLAY_PER_HOUR_MS);
-      selectCursor(at);
-      if (at < end) animation = requestAnimationFrame(tick); else stopPlay();
-    };
-    animation = requestAnimationFrame(tick);
-  }
-  function resetForecast(frames) {
-    const wasNow = !originTime || timesEqual(cursorTime, originTime);
-    originTime = +appNow();
-    if (wasNow) cursorTime = originTime;
-    forecastFrames = frames.slice().sort((a,b)=>Date.parse(a.time)-Date.parse(b.time))
-      .filter((row,i,all) => Date.parse(row.time) > originTime && row.time !== all[i-1]?.time);
-    const stamp = forecastFrames.map(row => row.time).join('|');
-    if (previousForecast !== stamp && (playing || animation)) stopPlay();
-    previousForecast = stamp;
-    railPoints = [{at:originTime, iso:null, scene:actualData}, ...forecastFrames.map(row => ({
-      at:Date.parse(row.time), iso:row.time, scene:{
-        ...actualData, wind:Number.isFinite(row.wind_speed) && Number.isFinite(row.wind_direction) ? row.wind_direction : null,
-        speed:row.wind_speed, roads:row.roads || []
-      }
-    }))];
-    selectCursor(cursorTime, true); drawTicks();
   }
   function bindDashboardControls() {
     if (!$('nb-deck') || bindDashboardControls.done) return;
@@ -879,63 +735,12 @@ var NBMAP = (() => {
       catch (_) { if (version === dashboardSwitch) dashboard3D = false; }
       finally { if (version === dashboardSwitch) { applyDashboardRaster(); updateDashboardControls(); } }
     });
-    const slider = $('nb-forecast');
-    const position = e => {
-      const rect = $('nb-ruler').getBoundingClientRect();
-      return originTime + duration() * Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width));
-    };
-    slider.addEventListener('pointerdown', e => {
-      if (!e.isPrimary || e.button !== 0 || !duration()) return;
-      e.preventDefault(); stopPlay();
-      slider.focus({preventScroll:true});
-      slider.setPointerCapture(e.pointerId);
-      pointer = {id:e.pointerId, from:cursorTime}; selectCursor(position(e));
-    });
-    slider.addEventListener('pointermove', e => { if (pointer?.id === e.pointerId) selectCursor(position(e)); });
-    const release = (e, cancelled) => {
-      if (pointer?.id !== e.pointerId) return;
-      const to = cancelled ? pointer.from : railPoints[nearestIndex(position(e))].at;
-      pointer = null;
-      blockNativeUntil = performance.now() + SNAP_MS;
-      if (slider.hasPointerCapture(e.pointerId)) slider.releasePointerCapture(e.pointerId);
-      settleTo(to);
-    };
-    slider.addEventListener('pointerup', e => release(e,false));
-    slider.addEventListener('pointercancel', e => release(e,true));
-    slider.addEventListener('lostpointercapture', e => release(e,true));
-    slider.addEventListener('keydown', e => {
-      const step = {ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1,PageDown:-3,PageUp:3,Home:-Infinity,End:Infinity}[e.key];
-      if (step == null || !duration()) return;
-      e.preventDefault(); stopPlay();
-      const i = Math.min(railPoints.length-1, Math.max(0,nearestIndex(cursorTime)+step));
-      selectCursor(railPoints[i].at);
-    });
-    slider.addEventListener('input', () => {
-      if (pointer || performance.now() < blockNativeUntil) {
-        // Chromium touch can still emit trusted native range input after our pointer handler.
-        // Restore that event's property change without snapping the painted cursor.
-        slider.value = cursorTime - originTime;
-        return;
-      }
-      const at = Number(slider.value) + originTime;
-      stopPlay(); selectCursor(railPoints[nearestIndex(at)].at);
-    });
-    $('nb-map-motion').addEventListener('click', () => playing ? stopPlay(true) : startPlay());
-    $('nb-now').addEventListener('click', () => { stopPlay(); selectCursor(originTime); slider.focus({preventScroll:true}); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden) stopPlay(true); });
-    window.addEventListener('pagehide', () => stopPlay(true));
-    reducedMotion.addEventListener('change', () => stopPlay(true));
-    new ResizeObserver(drawTicks).observe($('nb-ruler'));
-    if ('IntersectionObserver' in window) new IntersectionObserver(([entry]) => {
-      mapInView = entry.isIntersecting;
-      if (!mapInView && (animation || playing)) stopPlay(true);
-    }).observe($('nb-map'));
   }
   function dashboardFailure() {
     if (setupView || document.body.dataset.mapReady === 'none') return;
     document.body.dataset.mapReady = 'none';
     $('nb-map-msg')?.replaceChildren('The map did not load. Roads and monitor readings are still available below.');
-    stopPlay(true);
+    forecast?.stopPlay(true);
   }
 
   // called by renderNeighborhood with the monitors on the table and the wind
@@ -946,8 +751,20 @@ var NBMAP = (() => {
     actualData = { you, others: others.map(n => ({ ...n, id: n.locationId })), wind: Number.isFinite(direction) ? direction : null, speed: wind?.kmh, roads };
     if (setupView || !$('nb-deck')) updateIllustration();
     else {
+      if (typeof createMapForecast !== 'function') {
+        // A missing dashboard asset must not stop the text estimates or Nearby readings.
+        if (typeof renderRoadWords === 'function') renderRoadWords(roads, Number.isFinite(wind?.kmh) && Number.isFinite(wind?.from) ? wind : null);
+        $('nb-map-motion').hidden = $('nb-now').hidden = true;
+        dashboardFailure();
+        return;
+      }
       bindDashboardControls();
-      resetForecast(roadList().some(road => road.on) ? frames : []);
+      forecast ??= createMapForecast({
+        now: appNow, timeZone: APP.place?.timezone || 'UTC', reducedMotion,
+        onCursor: drawForecast, redraw: updateDashboardControls,
+        onPlayback: playing => playing ? revealRenderer?.resume() : revealRenderer?.suspend()
+      });
+      forecast.reset(roadList().some(road => road.on) ? frames : [], actualData);
     }
     const box = $('nb-map'); if (!box) return;
     if (!('IntersectionObserver' in window)) return draw();

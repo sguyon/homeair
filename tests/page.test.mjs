@@ -2043,6 +2043,7 @@ async function mapWith(others, width, roads = [], view = null, geometry = null, 
     ctx.window.addEventListener = noop;
     Object.assign(ctx, {
       appNow: () => new Date(forecast.now), performance: { now: () => 0 },
+      renderRoadWords: (...args) => { rec.roadWords = args; },
       matchMedia: () => ({ matches: !!forecast.reduced, addEventListener: noop }),
       requestAnimationFrame: callback => { queue.set(++nextFrame, callback); return nextFrame; },
       cancelAnimationFrame: id => queue.delete(id), clearTimeout: noop,
@@ -2055,6 +2056,7 @@ async function mapWith(others, width, roads = [], view = null, geometry = null, 
     Object.assign(ctx, { setTimeout: () => 0, clearTimeout: noop });
   }
   vm.createContext(ctx);
+  if (forecast && !forecast.blockController) vm.runInContext(readFileSync(new URL('static/map-forecast.js', root), 'utf8'), ctx);
   vm.runInContext(readFileSync(new URL('static/map.js', root), 'utf8') + ';this.NBMAP = NBMAP;', ctx);
   const you = { locationId: 1, longitude: 100.48, latitude: 13.75, pm02: 9 };
   if (view?.located === false) view = { ...view, zoom: ctx.NBMAP.worldZoom() };
@@ -2070,7 +2072,7 @@ async function mapWith(others, width, roads = [], view = null, geometry = null, 
     ctx.NBMAP.update(you, others, forecast?.wind || null, [], view, forecast?.hours || []);
     if (forecast) {
       await new Promise(r => setTimeout(r, 0));
-      rec.map.fire('style.load');
+      rec.map?.fire('style.load');
       Object.assign(rec, { ctx, node });
     }
   }
@@ -2131,6 +2133,16 @@ test('reduced motion keeps manual hour selection and disables forecast playback'
   ctx.NBMAP.update(null, [], null, [], null, []);
   assert.equal(node('nb-timeline').hidden, true);
   assert.equal(node('nb-timeline-note').hidden, false);
+});
+
+test('a missing forecast script leaves current advice available without map controls', async () => {
+  const wind = { from: 90, kmh: 12 };
+  const { ctx, node, roadWords } = await mapWith([], 400, [{ name: 'Main', on: true }], null, null,
+    { now: Date.parse('2026-11-26T08:00:00Z'), hours: [], wind, blockController: true });
+  assert.deepEqual(roadWords, [[], wind]);
+  assert.equal(ctx.document.body.dataset.mapReady, 'none');
+  assert.equal(node('nb-map-motion').hidden, true);
+  assert.equal(node('nb-now').hidden, true);
 });
 
 test('the setup map loads geometry for every listed road without turning their switches on', async () => {

@@ -149,3 +149,14 @@ def test_dashboard_passes_canonical_distance_rings_to_the_map(client):
     assert response.status_code == 200
     app = json.loads(re.search(r"window\.APP = (.*?);</script>", response.get_data(as_text=True)).group(1))
     assert app["distance_rings_m"] == [200, 500, 1000]
+
+
+def test_forecast_controller_loads_before_the_dashboard_map_only(client):
+    dashboard = client.get("/").get_data(as_text=True)
+    scripts = re.findall(r'<script src="(/static/[^"?]+)\?v=[\da-f]+"', dashboard)
+    assert [s for s in scripts if s.startswith("/static/map")][:3] == [
+        "/static/map-reveal.js", "/static/map-forecast.js", "/static/map.js",
+    ]
+    setup = client.get("/setup", base_url="http://localhost:5555").get_data(as_text=True)
+    assert "/static/map.js?v=" in setup
+    assert "/static/map-forecast.js" not in setup
