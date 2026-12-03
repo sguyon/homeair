@@ -46,13 +46,22 @@ def test_rush_moment_sends_pm_then_co2(c):
     p = phone()
     sends = step([p], items, at)
     pm_end = next(i for i in items if i["id"] == "pm")["action"]["when_end"]
-    assert len(sends) == 1 and sends[0].keys == [f"pm:{pm_end}", "pollen"]   # the live sky's quieter rush: no damp item
+    assert len(sends) == 1 and sends[0].keys == [f"pm:{pm_end}"]
     assert sends[0].title == "Traffic exhaust outside"
-    assert sends[0].body == "Keep windows shut until 11 AM (PM2.5 up to 33 µg/m³, over the 25 limit). Also: keep windows shut today."
+    assert sends[0].body == "Keep windows shut until 11 AM (PM2.5 up to 33 µg/m³, over the 25 limit)."
     later = step([p], items, at.replace(hour=11, minute=0))
     assert len(later) == 1 and later[0].keys == ["co2"]
     assert later[0].title == "CO₂ is high inside"   # it is 11 AM: "after 11 AM" would read as not yet
     assert later[0].body == "Air out (1,250 ppm, over the 800 limit)."
+
+
+def test_rush_alert_still_groups_pollen_if_it_is_also_due(c):
+    items, at = moment_items(c, "rush")
+    pollen = item("pollen", "Keep windows shut", "today", label="Tree pollen", num="4", unit="of 5")
+    sends = step([phone()], [*items, pollen], at)
+    pm_end = next(i for i in items if i["id"] == "pm")["action"]["when_end"]
+    assert len(sends) == 1 and sends[0].keys == [f"pm:{pm_end}", "pollen"]
+    assert sends[0].body.endswith("Also: keep windows shut today.")
 
 
 def test_a_road_action_alone_has_a_title_and_names_its_road():

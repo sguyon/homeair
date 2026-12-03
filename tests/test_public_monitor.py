@@ -403,13 +403,13 @@ def _h(obj):
 
 # The samples' API answers (sha256 of sorted JSON, first 16 hex digits; test_demo.py checks the stories).
 # Automatic NYC roads, bundled route geometry and a west wind from 11 AM, 25 Nov; the rush's quieter story (low pollen,
-# comfortable humidity) for the live sky, 26 Nov.
+# comfortable humidity) for the live sky, 26 Nov. The public Rush fixture stays below the pollen action limit.
 SAMPLE_BEFORE = {
     "/api/current": "8d7094020222034b",
-    "/api/context": "0a2f803a19047a5a",
+    "/api/context": "efa62df344c9cc8f",
     "/api/neighborhood": "10eba24628be4ff5",
     "/api/current?moment=rush": "8d7094020222034b",
-    "/api/context?moment=rush": "0a2f803a19047a5a",
+    "/api/context?moment=rush": "efa62df344c9cc8f",
     "/api/neighborhood?moment=rush": "10eba24628be4ff5",
     "/api/current?moment=clear": "fd99c0e8c62db6c8",
     "/api/context?moment=clear": "dc5d089dde13bd27",

@@ -2027,6 +2027,7 @@ async function mapWith(others, width, roads = [], view = null, geometry = null, 
     head: { appendChild: x => x.onload && x.onload() }, querySelectorAll: () => [] };
   const APP = { place: { lat: 13.75, lon: 100.48 }, road: null, roads, capabilities: { edit: true },
     _private_point: view?.point, distance_rings_m: [200, 500, 1000] };
+  if (forecast?.demo) APP.now = { at: new Date(forecast.now).toISOString(), moment: 'rush' };
   const ctx = { window: {}, document, maplibregl: { Map, LngLatBounds, NavigationControl: class {}, AttributionControl: class {} },
     $: node, APP, Event, PM_FINE: 15, getComputedStyle: () => ({ getPropertyValue: () => '' }),
     matchMedia: () => ({ matches: true, addEventListener: noop }),
@@ -2078,6 +2079,14 @@ async function mapWith(others, width, roads = [], view = null, geometry = null, 
   }
   return new Promise(r => setTimeout(() => r(rec), 0));
 }
+test('the sample map keeps the home marker and monitor but omits the real-home privacy label', async () => {
+  const now = Date.parse('2026-11-26T08:00:00Z');
+  const sample = await mapWith([], 390, [], null, null, { now, demo: true });
+  assert.equal(sample.map.getLayer('setup-area-label'), undefined);
+  for (const id of ['setup-area', 'setup-rings', 'you', 'you-label', 'bqe']) assert.ok(sample.map.getLayer(id), id);
+  const home = await mapWith([], 390, [], null, null, { now });
+  assert.equal(home.map.getLayer('setup-area-label').layout['text-field'], 'Approximate home area');
+});
 test('scrubbing hides current measurements, blends adjacent hours and snaps to a supplied forecast', async () => {
   const hour = 3600000;
   const now = Date.parse('2026-11-26T08:00:00Z');

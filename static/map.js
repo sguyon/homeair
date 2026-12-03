@@ -547,7 +547,8 @@ var NBMAP = (() => {
     map.addLayer({ id: 'setup-area', type: 'circle', source: 'setup-area', paint: {
       'circle-radius': 6, 'circle-color': css('--accent'),
       'circle-stroke-color': css('--card'), 'circle-stroke-width': 2 } });
-    map.addLayer({ id: 'setup-area-label', type: 'symbol', source: 'setup-area', layout: {
+    // APP.now identifies a sample home. Only real homes need the dashboard privacy label.
+    if (setupView || !APP.now) map.addLayer({ id: 'setup-area-label', type: 'symbol', source: 'setup-area', layout: {
       'text-field': setupView ? 'Selected location' : 'Approximate home area', 'text-size': 12, 'text-font': ['Noto Sans Bold'], 'text-offset': [0, setupView ? 1.7 : -1.7], 'text-allow-overlap': !!setupView },
       paint: { 'text-color': css('--ink'), 'text-halo-color': css('--card'), 'text-halo-width': 2 } });
   }

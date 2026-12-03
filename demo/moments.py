@@ -63,8 +63,7 @@ class Moment:
 MOMENTS = {
     # A bad weekday morning: a stale night in the bedroom, and outside the BQE rush on a southeast wind.
     # The BQE's measured slow hours last until 22; at 11 the wind turns west and carries its exhaust away from home,
-    # so airing waits until 11. Tree pollen is low and the bedroom's humidity comfortable, so the exhaust is the one
-    # thing outside the limits (the first sample people see stays simple).
+    # so airing waits until 11. Pollen stays below the Allergies limit and the bedroom's humidity is comfortable.
     "rush": Moment(
         key="rush", label="Morning rush", at=datetime(2026, 4, 21, 7, 45, tzinfo=TZ),
         co2=1250, co2_night=1400, co2_day=640,
@@ -73,7 +72,7 @@ MOMENTS = {
         pm_out=22, pm_base=7, pm_rush_max=19,
         wind_dir=135, wind_speed=9, cloud=55, weather_code=2, visibility=9000, uv_max=6.5,
         sun=(("06:15", "19:39"), ("06:13", "19:40")),
-        pollen_today=(2, 1, 0), pollen_tomorrow=(2, 1, 0), pollen_in_season=(True, True, False),
+        pollen_today=(1, 1, 0), pollen_tomorrow=(1, 1, 0), pollen_in_season=(True, True, False),
         nearby_road=26,
         # the rush: 22 now, 33 at 9, back under 15 by 11; the evening rush stays under the line
         story={"wind_dir": ((0, 135), (10, 135), (11, 290), (36, 290)),

@@ -269,9 +269,8 @@ def test_rush_story(c):
     r = read(c, "rush")
     s = r["summary"]
     items = {i["id"]: i for i in s["items"]}
-    # Kids lower the high-particle line to25; Allergies make the Low pollen index2 actionable.
-    # The bedroom remains comfortable, so there is no humidity action.
-    assert [i["id"] for i in s["items"]] == ["pm", "co2", "pollen"]
+    # The public sample is one ventilation decision. Pollen and humidity do not need a separate action.
+    assert [i["id"] for i in s["items"]] == ["pm", "co2"]
     assert s["also"] is None
     app = app_of(c, "rush")
     assert payload(c.get("/api/current?moment=rush").get_json())["indoor_humidity"] <= app["limits"]["rh_good"]
@@ -292,7 +291,7 @@ def test_rush_story(c):
     # Kids use their own25µg/m³ high-particle line before the CO₂ fallback.
     assert profiles["toddler"]["ok"] is False and profiles["toddler"]["state"] == "Dirty outside"
     assert "Kids" in profiles["toddler"]["why"] and "25" in profiles["toddler"]["why"]
-    assert profiles["sinus"]["ok"] is False and profiles["sinus"]["state"] == "Pollen at 2"
+    assert profiles["sinus"]["ok"] is True
     ctx = c.get("/api/context?moment=rush").get_json()
     # Measured slow hours, with wind from the automatic SE side; the forecast turns away at 11.
     assert ctx["roads"] == [{"index": 0, "name": "the BQE", "short": "BQE", "reaching": True, "strength": "peak",
@@ -301,7 +300,7 @@ def test_rush_story(c):
                              "light_wind": False, "reach_m": 500, "far_toward": False,
                              "busy_source": "slow", "horizon_h": 12}]
     assert "road" not in ctx   # the legacy hand-set flag is absent
-    assert max(p['index'] for p in ctx['pollen']) == app['limits']['pollen'] == 2
+    assert max(p['index'] for p in ctx['pollen']) == 1 < app['limits']['pollen'] == 2
     assert ctx["status"] == {"pollen": "ok", "smoke": "ok", "road": "ok", "nearby": "ok"}
 
 
