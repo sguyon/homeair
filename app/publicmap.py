@@ -10,9 +10,9 @@ import math
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
-import upstream
-from config import PLACE_DECIMALS
-from summary import corrected_pm   # AirGradient's EPA correction: one home for the demo and every home's neighbors
+from app import upstream
+from app.config import PLACE_DECIMALS
+from app.summary import corrected_pm   # AirGradient's EPA correction: one home for the demo and every home's neighbors
 
 OUTDOOR_PREFIX = "O-"   # AirGradient model names: "O-..." outdoor (Open Air), "I-..." indoor
 PICKER_COUNT = 20   # monitors in the picker's list, nearest first

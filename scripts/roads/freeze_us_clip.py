@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build  # noqa: E402
 import us_geometry as ug  # noqa: E402
-from roads import FIND_M  # noqa: E402 (build adds the app root)
+from app.roads import FIND_M  # noqa: E402 (build adds the app root)
 
 EXTRACT_PAD_M = 5000  # metres: include nearby nodes of ways that cross the data box without a node inside it
 CLIP_MARGIN_M = 2000  # metres: keep 2 km of geometry context beyond the picker's 1 km search, like US data margins

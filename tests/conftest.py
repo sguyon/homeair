@@ -12,7 +12,7 @@ REFERENCE_TOML = (Path(__file__).parent / "fixtures" / "config_reference.toml").
 os.environ.pop("DEMO", None)
 os.environ["CONFIG_TOML"] = REFERENCE_TOML
 import server  # noqa: E402
-import sources
+from app import sources
 
 SAMPLE_PAYLOAD = {
     "indoor_co2": 1240, "indoor_humidity": 64, "indoor_temp_c": 21, "outdoor_pm25": 4,
@@ -30,7 +30,7 @@ WEATHER = {
 @pytest.fixture(autouse=True)
 def fresh_budgets():
     """Every test starts with today's call budgets unused and no source paused (budgets.py counts per process)."""
-    import budgets
+    from app import budgets
     budgets.clear()
     yield
     budgets.clear()

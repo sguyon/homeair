@@ -18,8 +18,8 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # the app's roads.py and road_timing.py
-from road_timing import SLOW_HOURS, SLOW_SHARE  # noqa: E402
-from roads import CLASS_ORDER, haversine_m, local_xy, seg_distance  # noqa: E402
+from app.road_timing import SLOW_HOURS, SLOW_SHARE  # noqa: E402
+from app.roads import CLASS_ORDER, haversine_m, local_xy, seg_distance  # noqa: E402
 
 SPEEDS_URL = "https://data.cityofnewyork.us/resource/i4gi-tjb9.json"
 SPEEDS_LIMIT = 50000  # rows per request

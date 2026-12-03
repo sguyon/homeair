@@ -14,15 +14,15 @@ from pathlib import Path
 from typing import Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import roads as roads_mod
+from app import roads as roads_mod
 
-ROOT = Path(__file__).resolve().parent   # the app's folder: config.toml, demo/ and relative road routes live here
+ROOT = Path(__file__).resolve().parents[1]   # config.toml, demo/ and relative road routes still live at the repo root
 
 # Owner-only file mode: every saved dotenv contains credentials, including an existing file.
 ENV_FILE_MODE = 0o600
 
 # the profiles the page knows ([profiles]); a new one is code (SETUP.md, "Adding a profile")
-import profile_rules
+from app import profile_rules
 PROFILES = tuple(profile_rules.REGISTRY)
 # [profiles]' old name (v0.1 configs): still read when [profiles] is absent; [profiles] wins when both are there
 OLD_PROFILES_TABLE = "needs"
@@ -918,7 +918,7 @@ def load_config(env: Mapping[str, str] = os.environ, root: Path = ROOT) -> Confi
 def monitors(cfg: Config) -> list:
     """The home's monitors that have a serial, as localnet.Monitor (indoor first). The id is the cloud id when the config
     has one, else the fixed local id. localnet is imported here so the config loads without zeroconf."""
-    from localnet import LOCAL_IDS, Monitor
+    from app.localnet import LOCAL_IDS, Monitor
     p, out = cfg.place, []
     for kind in MONITOR_KINDS:
         serial = getattr(p, kind + "_serial")

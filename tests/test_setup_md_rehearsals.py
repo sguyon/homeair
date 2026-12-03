@@ -12,6 +12,16 @@ def section(title):
     return setup_md().split(f"## {title}", 1)[1].split("\n## ", 1)[0]
 
 
+def test_new_installs_use_the_same_relative_clone():
+    get_home_air = section("1. Get Home Air")
+    agent_clone = get_home_air.split("```bash\n", 1)[1].split("\n```", 1)[0]
+    readme = (ROOT / "README.md").read_text()
+    installation = readme.split("\n## Installation\n", 1)[1].split("\n## ", 1)[0]
+    terminal_install = installation.split("```sh\n", 1)[1].split("\n```", 1)[0]
+    assert terminal_install == agent_clone + " && ./homeair setup"
+    assert "~/homeair" not in get_home_air
+
+
 def test_the_first_look_asks_nothing_and_home_answers_stay_in_browser_setup():
     text = setup_md()
     assert "do not ask those questions again in chat" in text.split("## 1. Get Home Air", 1)[0]

@@ -6,9 +6,9 @@ import time
 from urllib.parse import urlsplit
 
 import requests
-import upstream
-from road_data import CHUNK_BYTES, DEFAULT_ROAD_GET
-from prepared_area import TILE_COUNT, TileUnavailable
+from app import upstream
+from app.road_data import CHUNK_BYTES, DEFAULT_ROAD_GET
+from app.prepared_area import TILE_COUNT, TileUnavailable
 
 CATALOG_MAX_BYTES = 512_000  # bytes: the small trusted manifest supplied from disk
 

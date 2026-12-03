@@ -14,12 +14,12 @@ from urllib.parse import urlsplit
 
 from flask import Blueprint, jsonify, request
 
-import agent_tools
-import alert_push
-import alert_rules
-import alert_store
-from alert_rules import OFFLINE_AFTER, Sent
-from config import env_key
+from app import agent_tools
+from app import alert_push
+from app import alert_rules
+from app import alert_store
+from app.alert_rules import OFFLINE_AFTER, Sent
+from app.config import env_key
 
 log = logging.getLogger("aq.alerts")
 

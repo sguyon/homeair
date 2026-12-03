@@ -2,9 +2,9 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-import air_read
-import sources
-import summary
+from app import air_read
+from app import sources
+from app import summary
 
 
 def test_hourly_weather_dew_point_drives_damp_room_airing(canned, monkeypatch):

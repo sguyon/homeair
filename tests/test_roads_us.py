@@ -12,9 +12,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from roads import RoadFile
-from road_timing import busy_windows
-from config import load_config
+from app.roads import RoadFile
+from app.road_timing import busy_windows
+from app.config import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("roads_us_build", ROOT / "scripts/roads/build.py")
@@ -1173,7 +1173,7 @@ def test_blocks_with_only_margin_roads_ramps_tunnels_or_no_roads_are_not_written
     index = build.build_us(tmp_path / "us.pbf", out, tmp_path / "work", BUILT, hpms_file=HPMS_FIXTURE)
     assert index["metros"] == []
     assert index["coverage"] == {"US": [[0, 0, 2, 2], [2, 0, 4, 2], [4, 0, 6, 2], [6, 0, 8, 2]]}
-    import road_data
+    from app import road_data
     from road_fixture import Catalog
     monkeypatch.delenv("ROAD_DATA_DIR", raising=False)
     fixture=Catalog(tmp_path/'fixture',monkeypatch,RoadFile('empty','US',{},[]),[[0,0,8,2]])

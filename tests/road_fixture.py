@@ -5,8 +5,8 @@ import hashlib
 import json
 from types import SimpleNamespace
 
-import prepared_catalog
-from road_store import write_roads
+from app import prepared_catalog
+from app.road_store import write_roads
 
 BASE = "https://data.example/roads"
 

@@ -32,20 +32,20 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import check_config
-import config
-import localnet
-import phrases
-import publicmap
-import road_data
-import place_lookup
-import sources  # installs the request-log filter that hides query credentials
-import token_setup
-import onboarding
-from config import (ENV_FILE_MODE, PLACE_DECIMALS, PROFILES, ConfigError, defines,
+from app import config
+from app import localnet
+from app import phrases
+from app import publicmap
+from app import road_data
+from app import place_lookup
+from app import sources  # installs the request-log filter that hides query credentials
+from app import token_setup
+from app import onboarding
+from app.config import (ENV_FILE_MODE, PLACE_DECIMALS, PROFILES, ConfigError, defines,
                     env_key, load_config, parse_dotenv, public_view, write_env_key)
 
-from road_data import EXACT_DECIMALS
-from upstream import USER_AGENT
+from app.road_data import EXACT_DECIMALS
+from app.upstream import USER_AGENT
 LOOKUP_TIMEOUT = 15  # seconds for account and app-health checks; geocoding has its own bounded timeout.
 LIVE_RETRY_SECONDS = 10  # --live keeps trying this long when the page doesn't answer yet: an app started a moment ago (a Codex run checked 5 times too early).
 LIVE_TIMEOUT = 30  # seconds: a running page may be waiting on its outside sources.

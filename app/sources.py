@@ -11,21 +11,20 @@ import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from flask import request
 import requests
 
-import budgets
-import phrases
-import publicmap
-import upstream
-import summary as summary_rules
-import config
-import history_store
-import localnet
-from config import Here, airgradient_map, env_key
+from app import budgets
+from app import phrases
+from app import publicmap
+from app import upstream
+from app import summary as summary_rules
+from app import config
+from app import history_store
+from app import localnet
+from app.config import Here, airgradient_map, env_key
 
 # Config and the Flask app stay owned by server; startup passes its module as runtime.
 # Functions read it at call time so use_config() never leaves a copied config behind.
@@ -58,7 +57,7 @@ SMOKE_RANK = {"Light": 1, "Medium": 2, "Heavy": 3}   # NOAA HMS densities, light
 # .py edit and would ask Google for the day's pollen again each time: with the Pollen API capped at 150 calls a day
 # (SETUP.md), a day of edits could use them up. There it keeps the day's answer in a gitignored file. Production
 # (gunicorn) never sets the variable and stores nothing.
-DEV_CACHE_DIR = Path(__file__).parent / ".cache"
+DEV_CACHE_DIR = config.ROOT / ".cache"
 HIST_KEEP = ("timestamp", "pm02", "pm02_corrected", "rco2", "rco2_corrected", "rhum", "rhum_corrected")   # history fields the charts and rules read
 # ── How often AirGradient is asked (docs/api-usage.md) ──
 # The monitors' readings are fetched at most once per REFRESH_SECONDS, shared by every open tab and visitor: a page

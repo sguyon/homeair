@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from roads import SECTORS, RoadFile, arc, entry, find_roads, reaches, sectors, side_name
+from app.roads import SECTORS, RoadFile, arc, entry, find_roads, reaches, sectors, side_name
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "roads"
 POINTS = [(p["label"], p["lat"], p["lon"]) for p in json.loads((FIXTURES / "points.json").read_text(encoding="utf-8"))]
@@ -108,8 +108,8 @@ def test_entry_writes_the_config_values(nyc):
 
 def test_setup_road_reasons_keep_manual_overrides_and_ranges_honest(nyc):
     from dataclasses import replace
-    import config
-    import onboarding
+    from app import config
+    from app import onboarding
     found = find_roads(40.7310, -73.9760, nyc)
     entries = [config._road_entry(entry(f, 'x', 'US'), i, 'test') for i, f in enumerate(found)]
     selected = next(r for r in entries if r.on)

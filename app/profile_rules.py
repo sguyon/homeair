@@ -42,7 +42,7 @@ POLLEN_LOW_MAX = 2  # Google UPI: index2 is Low, even when it crosses a personal
 
 
 def resolve(profiles=None, overrides=None, person=None):
-    from config import DEFAULT_LIMITS
+    from app.config import DEFAULT_LIMITS
 
     profiles, overrides = profiles or {}, overrides or {}
     out = {

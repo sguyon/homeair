@@ -7,7 +7,7 @@ import shutil
 import pytest
 
 import server as server_module
-import sources
+from app import sources
 
 REFERENCE = os.environ["CONFIG_TOML"]
 

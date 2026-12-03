@@ -9,8 +9,8 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-import config
-import history_store
+from app import config
+from app import history_store
 
 log = logging.getLogger("aq.local")
 

@@ -21,9 +21,9 @@ from pathlib import Path
 import requests
 import urllib3
 
-import budgets
-import config
-import token_setup
+from app import budgets
+from app import config
+from app import token_setup
 
 log = logging.getLogger("aq.local")
 logging.getLogger("zeroconf").setLevel(logging.ERROR)   # its debug lines carry addresses

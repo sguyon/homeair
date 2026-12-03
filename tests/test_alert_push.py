@@ -5,7 +5,7 @@ import pytest
 import requests
 from pywebpush import WebPushException
 
-import alert_push
+from app import alert_push
 
 PRIVATE = "SECRETPRIVATEKEYVALUE0123456789abcdefghijk"
 SUB = {"endpoint": "https://fcm.googleapis.com/send/SECRETTOKEN123", "keys": {"p256dh": "x", "auth": "y"}}
@@ -87,7 +87,7 @@ def test_made_keys_sign_a_real_push(tmp_path, monkeypatch):
     sys.path.insert(0, "scripts")
     import setup
     from py_vapid import Vapid
-    from config import parse_dotenv
+    from app.config import parse_dotenv
     setup.ensure_push_keys(tmp_path)
     saved = parse_dotenv((tmp_path / ".env").read_text())
     vapid = Vapid.from_string(saved["VAPID_PRIVATE_KEY"])

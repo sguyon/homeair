@@ -9,7 +9,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import config
+from app import config
 
 STORE_FILE = "history.sqlite"           # the store's file name
 GAP = timedelta(minutes=10)             # a hole in a monitor's readings longer than this is a gap (a 1-minute poll missing 10 in a row)

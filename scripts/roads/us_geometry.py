@@ -5,7 +5,7 @@ road crossing a box is retained even when neither source vertex is inside.
 """
 import math
 
-from roads import haversine_m
+from app.roads import haversine_m
 
 AREA_EPS = 1e-12  # square degrees: ignore floating point slivers at grid boundaries
 GRID_DECIMALS = 8  # degrees: keep multiplication by .05 stable at negative longitudes

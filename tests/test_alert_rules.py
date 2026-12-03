@@ -3,8 +3,8 @@ come from the demo's /api/analyze, so the fixtures stay the demo's; the other ca
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-import summary
-from alert_rules import (also_text, BASELINE_ALL, Phone, Sent, action_key, clearly_better, due_at, in_quiet, notification_text, plan_sends, quiet_end,
+from app import summary
+from app.alert_rules import (also_text, BASELINE_ALL, Phone, Sent, action_key, clearly_better, due_at, in_quiet, notification_text, plan_sends, quiet_end,
                          seed, take_baseline, update_sent, without_offline, OFFLINE_AFTER, QUIET_DEFAULT)
 from demo.moments import MOMENTS
 from test_demo import c, demo, read  # noqa: F401  (the demo app's fixtures)
@@ -322,7 +322,7 @@ def test_seed_then_only_new_actions():
 def test_seed_replaces_an_entry_that_left_long_ago():
     """An action sent before that left the Summary over REPEAT_HOLD ago counts as unsent: seeding must record it again,
     or it goes out at the next check (an unmuted item that shows again)."""
-    from alert_rules import Sent, Phone, seed, plan_sends
+    from app.alert_rules import Sent, Phone, seed, plan_sends
     now = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
     old = now - timedelta(days=2)
     item = {"id": "co2", "label": "CO2", "num": "1,240", "unit": "ppm", "ctx": "", "facts": {},

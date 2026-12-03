@@ -7,9 +7,9 @@ import time
 
 import pytest
 
-import address_memory
-import budgets
-import localnet
+from app import address_memory
+from app import budgets
+from app import localnet
 
 
 IP = "192.168.1.19"

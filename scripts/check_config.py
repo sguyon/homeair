@@ -15,9 +15,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from config import parse_dotenv, OLD_PROFILES_TABLE, PROFILES, ConfigError, _clean, load_config, located, real_value, route_path  # noqa: E402
-import publicmap  # noqa: E402
-from publicmap import AREA_KM, AREA_MIN_MONITORS, NEARBY_SOURCE_KM, PINNED_OFFLINE_DAYS  # noqa: E402
+from app.config import parse_dotenv, OLD_PROFILES_TABLE, PROFILES, ConfigError, _clean, load_config, located, real_value, route_path  # noqa: E402
+from app import publicmap  # noqa: E402
+from app.publicmap import AREA_KM, AREA_MIN_MONITORS, NEARBY_SOURCE_KM, PINNED_OFFLINE_DAYS  # noqa: E402
 
 KEYS = ("AIRGRADIENT_TOKEN", "GOOGLE_POLLEN_API_KEY", "VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY")
 OUTDOOR_FROM_NEEDED = "sources.outdoor_from is needed"   # config.py's words when an indoor-only home hasn't chosen yet
@@ -236,7 +236,7 @@ def main(argv, env, root: Path = ROOT) -> int:
         if cfg.default_limit_keys:
             default_keys = ', '.join('limits.' + key for key in cfg.default_limit_keys)
             print(f'Note: {default_keys} equal their defaults; remove them to let profiles adjust those limits.')
-        import profile_rules
+        from app import profile_rules
         for pid in cfg.profiles:
             if cfg.profiles[pid] and (note := profile_rules.override_note(cfg, pid)):
                 print('Note: ' + note)

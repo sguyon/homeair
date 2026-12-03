@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
-import config
+from app import config
 import server
 
 BASE = "http://localhost:5555"
@@ -210,7 +210,7 @@ def test_configured_symlink_cannot_be_rebound(home, monkeypatch, tmp_path):
 
 
 def test_metadata_failure_does_not_undo_saved_settings(home, monkeypatch):
-    import onboarding
+    from app import onboarding
 
     c, path = home
     state = bootstrap(c)
@@ -245,7 +245,7 @@ def test_invalid_selection_and_expired_form_keep_the_file(home):
 
 
 def test_progress_keeps_only_workflow_fields_and_recovers_from_bad_json(tmp_path):
-    import onboarding
+    from app import onboarding
 
     path = tmp_path / "onboarding-state.json"
     onboarding.write_progress(
@@ -302,8 +302,8 @@ def test_replace_failure_keeps_running_settings(home, monkeypatch):
 
 
 def test_suggestions_are_browser_bound_and_never_save_or_issue_forms(home, monkeypatch):
-    import place_lookup
-    import onboarding
+    from app import place_lookup
+    from app import onboarding
     from test_place_lookup import feature
 
     c, path = home
@@ -343,7 +343,7 @@ def test_suggestions_are_browser_bound_and_never_save_or_issue_forms(home, monke
 def test_location_save_keeps_household_and_exact_point_only_in_local_form(
     home, monkeypatch
 ):
-    import place_lookup
+    from app import place_lookup
 
     c, path = home
     state = bootstrap(c)
@@ -403,10 +403,10 @@ def test_overlapping_location_saves_keep_the_newer_roads(home, monkeypatch, old_
     from types import SimpleNamespace
     import tomllib
 
-    import place_lookup
-    import prepared_catalog
-    import road_store
-    from roads import RoadFile
+    from app import place_lookup
+    from app import prepared_catalog
+    from app import road_store
+    from app.roads import RoadFile
 
     c, path = home
     places = {
@@ -474,7 +474,7 @@ def test_overlapping_location_saves_keep_the_newer_roads(home, monkeypatch, old_
 
 
 def test_indoor_only_location_uses_the_shared_measured_outdoor_selection(home, monkeypatch):
-    import place_lookup, publicmap
+    from app import place_lookup, publicmap
     from datetime import datetime, timezone
     c,path=home
     path.write_text(config.set_keys(SEED,'place',{'indoor':'Bedroom','indoor_serial':'aabbccddeeff'}))
@@ -498,7 +498,7 @@ def test_indoor_only_location_uses_the_shared_measured_outdoor_selection(home, m
 
 def test_browser_expiry_plan_keeps_current_indoor_warning_without_another_source_read(home,canned,monkeypatch):
     from datetime import datetime,timedelta,timezone
-    import sources
+    from app import sources
     c,path=home
     text=config.set_keys(SEED,'place',{'indoor':'Bedroom','indoor_id':7001,'outdoor':'Porch','outdoor_id':7002})
     text=config.set_keys(text,'profiles',{key:key=='over65' for key in config.PROFILES})
@@ -534,9 +534,9 @@ def test_reloaded_form_reads_file_choices_and_revision_together(home):
 
 
 def test_new_rules_use_cloud_row_metadata_in_page_tools_and_alerts_without_saving(home, canned, monkeypatch):
-    import agent_tools
-    import alerts
-    import sources
+    from app import agent_tools
+    from app import alerts
+    from app import sources
     from datetime import datetime, timezone
     c, path = home
     text = config.set_keys(SEED, 'place', {'indoor': 'Bedroom', 'indoor_id': 7001, 'outdoor': 'Porch', 'outdoor_id': 7002})

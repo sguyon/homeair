@@ -147,7 +147,7 @@ def clear(name=None):
     with _lock:
         if name is None:
             _used.clear(); _paused.clear(); _warned.clear(); _streak.clear(); _rate_limited.clear()
-            import upstream   # its hosts' 429/503 pauses too
+            from app import upstream   # its hosts' 429/503 pauses too
             upstream._HOST_UNTIL.clear()
         else:
             _paused.pop(name, None)

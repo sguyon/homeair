@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from summary import NIGHT, clock, fmt_range
-import profile_rules
+from app.summary import NIGHT, clock, fmt_range
+from app import profile_rules
 
 WINDOW_LEAD = timedelta(hours=2)       # a window action ("8–11 AM") is due this long before it starts, to air the room first
 REPEAT_HOLD = timedelta(hours=1)       # an action that left the Summary isn't sent again to that phone within this

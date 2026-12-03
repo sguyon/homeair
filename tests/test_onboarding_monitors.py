@@ -1,9 +1,9 @@
 """Monitor setup uses existing observations, guarded token entry and real history state."""
 from datetime import datetime, timedelta, timezone
 import pytest
-import config
-import onboarding
-import sources
+from app import config
+from app import onboarding
+from app import sources
 import server
 from test_onboarding import home, bootstrap, BASE, ORIGIN  # noqa: F401
 
@@ -105,7 +105,7 @@ def test_json_token_save_keeps_accepted_token_when_account_choice_is_ambiguous(h
 
 
 def test_token_after_location_selects_the_same_measured_outdoor_source(home,monkeypatch,tmp_path):
-    import publicmap
+    from app import publicmap
     c,path=home
     path.write_text(config.set_keys(path.read_text(),'place',{'name':'Manhattan','lat':40.7581,'lon':-73.9858,'timezone':'America/New_York','country':'US'}))
     server.use_config(config.load_config({'CONFIG_FILE':str(path)}))
@@ -128,7 +128,7 @@ def test_token_after_location_selects_the_same_measured_outdoor_source(home,monk
 
 
 def test_history_reports_stored_coverage_and_failed_then_retried_fill(tmp_path, monkeypatch):
-    from history_store import HistoryStore
+    from app.history_store import HistoryStore
     from types import SimpleNamespace
     store=HistoryStore(tmp_path/'readings.sqlite')
     serial='aabbccddeeff'

@@ -6,10 +6,10 @@ import json
 import re
 import zlib
 
-from config import PLACE_DECIMALS
-from road_data import _core_area, _longitude, _make, _write
-from prepared_transport import CATALOG_MAX_BYTES, COUNTRY, DIGEST, _base_url, _blocks_cover, _download, _read, _verified
-from prepared_area import Area, AreaOutsideCoverage, MAX_PACKED, TileUnavailable, plan_area
+from app.config import PLACE_DECIMALS
+from app.road_data import _core_area, _longitude, _make, _write
+from app.prepared_transport import CATALOG_MAX_BYTES, COUNTRY, DIGEST, _base_url, _blocks_cover, _download, _read, _verified
+from app.prepared_area import Area, AreaOutsideCoverage, MAX_PACKED, TileUnavailable, plan_area
 
 FORMAT = "prepared-roads"
 ARCHIVE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,90}\.sqlite")

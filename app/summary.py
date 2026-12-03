@@ -1,18 +1,18 @@
 """The summary card's rules: which readings lead, what to do and when, the profiles row and the day chart's data.
 Also AirGradient's PM2.5 correction (corrected_pm), which the neighbors and the demo's public monitors share.
 
-Pure functions, no network or Flask: server.py and tools/replay.py gather the inputs and call build_summary.
+Pure functions, no network or Flask: server.py and scripts/replay.py gather the inputs and call build_summary.
 Spec: internal/specs/summary-redesign-spec.md.
 """
 import math
 from datetime import datetime, timedelta
 
-import phrases
-import road_timing
-from config import APPLIANCES as _APPLIANCES, bearing_in
-import profile_rules
-import indoor_rules
-from roads import SECTORS
+from app import phrases
+from app import road_timing
+from app.config import APPLIANCES as _APPLIANCES, bearing_in
+from app import profile_rules
+from app import indoor_rules
+from app.roads import SECTORS
 
 OUTLOOK_HOURS = 8                  # hours of PM2.5 forecast the items and the runner look ahead
 RUN_SMOOTH_HOURS = 3               # hours of measured outdoor PM2.5 used for the Runner's current state

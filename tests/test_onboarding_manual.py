@@ -4,12 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 
-import config
-import localnet
-import onboarding
-import phrases
+from app import config
+from app import localnet
+from app import onboarding
+from app import phrases
 import server
-import sources
+from app import sources
 from test_localnet import PAYLOAD, SERIAL
 from test_onboarding import home, bootstrap, BASE, ORIGIN, SEED  # noqa: F401
 
@@ -356,8 +356,8 @@ def test_saved_monitor_survives_followup_failure_with_an_honest_notice(manual, m
 
 
 def test_first_poller_receives_confirmed_row_before_thread_start(manual, monkeypatch, tmp_path):
-    import address_memory
-    import history_store
+    from app import address_memory
+    from app import history_store
     c, path, old_poller, seen = manual
     monkeypatch.setattr(server, 'POLLER', None)
     events = []

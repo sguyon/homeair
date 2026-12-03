@@ -14,7 +14,7 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from roads import REACH_M, RoadFile, find_roads  # noqa: E402
+from app.roads import REACH_M, RoadFile, find_roads  # noqa: E402
 
 SANITY_N = 1000  # points per metro core: reproducible area samples, not population samples
 SANITY_SEED = 20261124  # base seed; numeric CBSA separates each metro's samples

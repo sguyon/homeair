@@ -16,7 +16,7 @@ import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # the app's config.py holds the backup helpers
-from config import backup_config, backups, copy_now, unique  # noqa: E402
+from app.config import backup_config, backups, copy_now, unique  # noqa: E402
 
 COORDINATES = ("lat", "lon")  # [place] keys `show` with no section leaves out; `show place` prints them
 

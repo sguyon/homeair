@@ -8,12 +8,12 @@ from zoneinfo import ZoneInfo
 import pytest
 import requests
 
-import publicmap
+from app import publicmap
 import server
-import sources
-from config import load_config
+from app import sources
+from app.config import load_config
 from conftest import REFERENCE_TOML, SAMPLE_PAYLOAD
-from summary import corrected_pm
+from app.summary import corrected_pm
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import check_config  # noqa: E402
@@ -326,7 +326,7 @@ def test_two_monitor_home_has_no_source(client, monkeypatch):
 
 
 def test_a_dropped_monitor_name_does_not_stay(home):
-    import phrases
+    from app import phrases
     use(PINNED)
     assert phrases.limit_facts()["outdoor"] == phrases.PLACE_DEFAULTS["outdoor"]
 

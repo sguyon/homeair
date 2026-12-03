@@ -7,7 +7,7 @@ test('API cache fallbacks are marked while network responses stay unmarked', asy
   const cached = new Response('{"weather":{"weather_code":95}}', { headers: { 'Content-Type': 'application/json' } });
   const context = vm.createContext({ self: { addEventListener() {} }, URL, Request, Response, Headers,
     fetch: async () => { throw Error('offline'); }, caches: { match: async () => cached.clone() } });
-  vm.runInContext(readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(readFileSync(new URL('../app/pwa/sw.js', import.meta.url), 'utf8'), context);
   const response = await vm.runInContext('networkFirst("/api/context", "/api/context", () => Response.error())', context);
   assert.equal(response.headers.get('X-Home-Air-Cache'), 'fallback');
   assert.deepEqual(await response.json(), { weather: { weather_code: 95 } });
@@ -24,7 +24,7 @@ test('the service worker never caches a no-store setup page', async () => {
     self: { addEventListener() {} }, URL, Request, Response,
     caches: { open: async () => ({ put: async (...args) => stored.push(args) }) },
   });
-  vm.runInContext(readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(readFileSync(new URL('../app/pwa/sw.js', import.meta.url), 'utf8'), context);
   context.setup = new Response('<form>one-use value</form>', { headers: { 'Cache-Control': 'no-store' } });
   vm.runInContext('putInCache("/", setup)', context);
   await new Promise(resolve => setImmediate(resolve));
@@ -49,7 +49,7 @@ test('installation also leaves a no-store setup page out of the shell cache', as
     caches: { open: async () => cache },
     fetch: async url => new Response('shell', { headers: url === '/' ? { 'Cache-Control': 'no-store' } : {} }),
   });
-  vm.runInContext(readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(readFileSync(new URL('../app/pwa/sw.js', import.meta.url), 'utf8'), context);
   let done;
   listeners.install({ waitUntil: promise => { done = promise; } });
   await done;
@@ -72,7 +72,7 @@ test('onboarding always uses the network, including when an older offline copy e
     },
     caches: { match: assert.fail, open: assert.fail },
   });
-  vm.runInContext(readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(readFileSync(new URL('../app/pwa/sw.js', import.meta.url), 'utf8'), context);
   for (const path of ['/setup?step=monitors', '/api/onboarding', '/api/onboarding/location']) {
     const request = new Request(origin + path);
     let response;
@@ -99,7 +99,7 @@ test('activation removes older cached setup state and keeps the new worker cache
     },
     URL, Request, Response,
   });
-  vm.runInContext(readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(readFileSync(new URL('../app/pwa/sw.js', import.meta.url), 'utf8'), context);
   context.page = new Response('new page');
   await vm.runInContext('putInCache("/", page)', context);
   let done;
@@ -124,7 +124,7 @@ function pushWorker() {
     },
     URL, Request, Response,
   });
-  vm.runInContext(readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(readFileSync(new URL('../app/pwa/sw.js', import.meta.url), 'utf8'), context);
   return { listeners, shown };
 }
 
@@ -159,7 +159,7 @@ function clickWorker(windows) {
     },
     URL, Request, Response,
   });
-  vm.runInContext(readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(readFileSync(new URL('../app/pwa/sw.js', import.meta.url), 'utf8'), context);
   const click = async url => {
     let done;
     listeners.notificationclick({ notification: { close() {}, data: { url } }, waitUntil: promise => { done = promise; } });

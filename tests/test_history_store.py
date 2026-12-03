@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from history_store import HistoryStore
+from app.history_store import HistoryStore
 
 SERIAL = "84fce602549c"
 

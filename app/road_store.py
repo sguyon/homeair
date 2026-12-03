@@ -9,7 +9,7 @@ import sqlite3
 import struct
 import time
 
-from roads import BUCKET_DEG, CLASS_ORDER, M_PER_DEG, RoadFile
+from app.roads import BUCKET_DEG, CLASS_ORDER, M_PER_DEG, RoadFile
 
 FORMAT_ID = 0x48415244  # File identifier for a Home Air road database.
 FORMAT_VERSION = 1  # Prepared road schema version, independent of package release tags.
@@ -217,7 +217,7 @@ def write_roads(path, data, snapshot, *, observations=None):
 
 def read_roads(path, lat, lon):
     """Read only the nearby pieces, returning the road model used by setup and the map."""
-    from road_data import ROUTE_CLIP_M
+    from app.road_data import ROUTE_CLIP_M
 
     if not (math.isfinite(lat) and -90 <= lat <= 90 and math.isfinite(lon) and -180 <= lon <= 180):
         raise RoadStoreError("invalid prepared-road lookup point")

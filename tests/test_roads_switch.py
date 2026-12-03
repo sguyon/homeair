@@ -6,7 +6,7 @@ import os
 import pytest
 
 import server
-from config import backups, load_config
+from app.config import backups, load_config
 
 BASE = "http://localhost:5555"
 SAME_ORIGIN = {"Origin": BASE}

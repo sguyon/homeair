@@ -17,8 +17,8 @@ import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import road_data
-from roads import RoadFile, entry, find_roads
+from app import road_data
+from app.roads import RoadFile, entry, find_roads
 from build import clip_features, metro
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -52,7 +52,7 @@ def generate(source: Path, sha256: str):
     lat, lon = place["lat"], place["lon"]
     data = RoadFile(source.name, doc["country"], doc["roads"], doc["features"])
     found = [entry(r, source.name, data.country) for r in find_roads(lat, lon, data)]
-    from config import set_auto_roads
+    from app.config import set_auto_roads
     generated = set_auto_roads(text, found)
     entries = tomllib.loads(generated)["roads"]
     keys = {r["key"] for r in entries}

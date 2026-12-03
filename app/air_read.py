@@ -1,16 +1,16 @@
 """Build the page's air read, profiles, and inputs to the summary rules."""
 
 import math
-import profile_rules
-import indoor_rules
+from app import profile_rules
+from app import indoor_rules
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-import road_timing
-from roads import CALM_REACH_M, REACH_M
-import sources
-import summary as summary_rules
-from config import bearing_in
+from app import road_timing
+from app.roads import CALM_REACH_M, REACH_M
+from app import sources
+from app import summary as summary_rules
+from app.config import bearing_in
 
 # Startup passes server as runtime: the one owner of config, page_view, and app.
 

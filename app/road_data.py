@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
-from config import (
+from app.config import (
     ROOT,
     ROAD_FOUND,
     ConfigError,
@@ -25,7 +25,7 @@ from config import (
     replace_text,
     set_auto_roads,
 )
-from roads import (
+from app.roads import (
     FIND_M,
     RoadFile,
     entry,
@@ -239,7 +239,7 @@ def _clip(line: list, inside, to_xy) -> list[list]:
 @lru_cache(maxsize=1)
 def _prepared_lines(path, stamp, lat, lon):
     """Concurrent map requests reuse the same validated neighborhood read."""
-    from road_store import read_roads
+    from app.road_store import read_roads
 
     data, _ = read_roads(path, lat, lon)
     lines = {}
@@ -354,9 +354,9 @@ def _near_unknown(lat, lon, data):
 
 
 def _prepared_setup(config_path, place, country, stored_country, folder, get, lock):
-    from prepared_area import TileUnavailable
-    from road_store import RoadStoreError
-    from prepared_catalog import (
+    from app.prepared_area import TileUnavailable
+    from app.road_store import RoadStoreError
+    from app.prepared_catalog import (
         EMPTY,
         RELEASE_VERSION,
         ensure_archive,
@@ -382,7 +382,7 @@ def _prepared_setup(config_path, place, country, stored_country, folder, get, lo
                 result = SetupResult("none", _lines([]))
             else:
                 archive = ensure_archive(base, folder, item, get)
-                from road_store import read_roads
+                from app.road_store import read_roads
 
                 data, _ = read_roads(archive, *area.center)
                 data.country = country
@@ -429,9 +429,9 @@ def _prepared_setup(config_path, place, country, stored_country, folder, get, lo
 
 def route_stretch(folder, name, key, lat2, lon2):
     """Read only a verified current package; clip around the rounded point, never the exact home."""
-    from prepared_catalog import SAVED_PACKAGE, saved_archive
-    from prepared_area import TileUnavailable
-    from road_store import RoadStoreError
+    from app.prepared_catalog import SAVED_PACKAGE, saved_archive
+    from app.prepared_area import TileUnavailable
+    from app.road_store import RoadStoreError
 
     if not isinstance(name, str) or not SAVED_PACKAGE.fullmatch(name):
         return None
@@ -467,8 +467,8 @@ def setup_roads(
     A browser save supplies the exact point and country it initiated. Check that identity
     before starting and again before writing. Same-place roads keep their switches.
     """
-    from prepared_catalog import RELEASE_VERSION, RELEASES, SAVED_PACKAGE
-    from prepared_transport import _verified
+    from app.prepared_catalog import RELEASE_VERSION, RELEASES, SAVED_PACKAGE
+    from app.prepared_transport import _verified
 
     lock = contextlib.nullcontext() if lock is None else lock
     try:
@@ -545,8 +545,8 @@ def retry_at_start(config_path, now, get=requests.get, lock=None):
 
 def cache_files(folder, roads, get=requests.get):
     """Restore only exact current-format packages referenced by settings, with pinned integrity checks."""
-    from prepared_area import TileUnavailable
-    from prepared_catalog import SAVED_PACKAGE, saved_archive
+    from app.prepared_area import TileUnavailable
+    from app.prepared_catalog import SAVED_PACKAGE, saved_archive
 
     failed = []
     for name in sorted({r.data for r in roads if r.found == ROAD_FOUND and r.data}):

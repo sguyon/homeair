@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import localnet
+from app import localnet
 
 SERIAL = "84fce612345a"
 NOW = datetime(2026, 11, 22, 15, 0, 0, tzinfo=timezone.utc)
@@ -208,7 +208,7 @@ def test_discovery_drops_bad_serials_and_addresses_off_the_home_network():
 
 def test_config_and_discovery_share_the_network_check():
     import ipaddress
-    import config
+    from app import config
     assert config.is_own_network(ipaddress.IPv4Address("192.168.1.2"))
     assert not config.is_own_network(ipaddress.IPv4Address("1.1.1.1"))
 
@@ -312,7 +312,7 @@ def test_discovery_returns_within_3_5_s():
 
 import logging
 
-import budgets
+from app import budgets
 
 
 class Clock:
@@ -428,7 +428,7 @@ PAUSE_PAYLOAD = {**PAYLOAD, "serialno": SERIAL}
 import os
 import stat
 
-import address_memory
+from app import address_memory
 
 OUT_SERIAL = "d83bda1c6b64"
 OUT_PAYLOAD = {**PAYLOAD, "serialno": OUT_SERIAL, "model": "O-1PST"}

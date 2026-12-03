@@ -9,9 +9,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-import roads
-from config import ConfigError, RoadEntry, load_config, set_roads
-from road_timing import all_until, busy_windows, road_now, road_until
+from app import roads
+from app.config import ConfigError, RoadEntry, load_config, set_roads
+from app.road_timing import all_until, busy_windows, road_now, road_until
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEEDS = ROOT / "tests" / "fixtures" / "roads" / "bqe-speeds.json"
@@ -295,7 +295,7 @@ def test_far_toward_and_forecast_covers():
     """A road beyond the day's reach: the wind toward the home is read on its calm arc. A reaching road with no end
     reaches for at least UNTIL_HOURS only when the wind is known that far."""
     from types import SimpleNamespace
-    import road_timing
+    from app import road_timing
     far = SimpleNamespace(toward=None, toward_calm=(90, 180))
     assert road_timing.far_toward(far, 135) and not road_timing.far_toward(far, 300)
     assert not road_timing.far_toward(SimpleNamespace(toward=(90, 180), toward_calm=(90, 180)), 135)

@@ -2,7 +2,7 @@
 
 import pytest
 import requests
-import place_lookup as lookup
+from app import place_lookup as lookup
 
 
 def feature(lat=40.758, lon=-73.9855, **properties):

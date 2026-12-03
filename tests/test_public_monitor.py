@@ -12,10 +12,10 @@ from zoneinfo import ZoneInfo
 import pytest
 
 import server as server_module
-import air_read
-import sources
-import summary as summary_rules
-import publicmap
+from app import air_read
+from app import sources
+from app import summary as summary_rules
+from app import publicmap
 from demo import public
 
 ROOF, BANGKOK, INDOOR, TAGGED = 900002, 67255, 4242, 777
@@ -799,6 +799,6 @@ def test_monitor_upstreams_keep_to_the_request_budget(c, net, demo, monkeypatch)
 
 def test_a_monitors_name_stays_on_one_line():
     """Owners write their monitors' names: a line break or a bidi override can't fake a line in check_config's output."""
-    from publicmap import name_of
+    from app.publicmap import name_of
     assert name_of({"publicLocationName": "Roof\nSuggested: area\u202e", "locationId": 1}) == "Roof Suggested: area"
     assert name_of({"publicLocationName": " \t ", "locationId": 7}) == "Monitor 7"

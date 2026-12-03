@@ -3,7 +3,7 @@ import sqlite3
 import pytest
 
 import server
-import sources
+from app import sources
 from conftest import SAMPLE_PAYLOAD
 from test_golden import config_from, strings
 
@@ -181,7 +181,7 @@ def stored(tmp_path, monkeypatch, serial="indoor", minutes=range(0, 60, 5)):
     """A history store with one reading every 5 minutes up to 10:00 UTC on 22 Nov, for one monitor."""
     from datetime import datetime, timedelta, timezone
 
-    from history_store import HistoryStore
+    from app.history_store import HistoryStore
     store = HistoryStore(tmp_path / "history.sqlite")
     start = datetime(2026, 11, 22, 9, 0, tzinfo=timezone.utc)
     for m in minutes:
@@ -208,7 +208,7 @@ def test_after_reads_stop_the_chart_goes_on_from_the_cloud_or_ends(wifi, monkeyp
     import dataclasses
     from datetime import datetime, timedelta, timezone
 
-    from history_store import HistoryStore
+    from app.history_store import HistoryStore
     client = wifi({"indoor": "stale", "outdoor": "stale"})
     monkeypatch.setattr(server, "CFG", dataclasses.replace(server.CFG, place=dataclasses.replace(server.CFG.place, indoor_id=7)))
     now = datetime.now(timezone.utc).replace(microsecond=0)
@@ -261,7 +261,7 @@ def fill_home(wifi, monkeypatch, tmp_path, token="SECRET123"):
     import dataclasses
     from datetime import datetime, timedelta, timezone
 
-    from history_store import HistoryStore
+    from app.history_store import HistoryStore
     client = wifi({"indoor": "local", "outdoor": "local"}, token=token)
     place = dataclasses.replace(server.CFG.place, indoor_id=7, outdoor_id=8)
     monkeypatch.setattr(server, "CFG", dataclasses.replace(server.CFG, place=place))

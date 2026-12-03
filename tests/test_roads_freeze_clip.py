@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from roads import RoadFile
+from app.roads import RoadFile
 
 ROOT = Path(__file__).resolve().parents[1]
 

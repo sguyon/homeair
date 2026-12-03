@@ -5,11 +5,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-import agent_tools
-import alerts
-import alert_rules
-from alert_rules import OFFLINE_AFTER, Phone, Sent
-from alert_store import AlertStore
+from app import agent_tools
+from app import alerts
+from app import alert_rules
+from app.alert_rules import OFFLINE_AFTER, Phone, Sent
+from app.alert_store import AlertStore
 from demo.moments import MOMENTS
 from test_demo import c, demo, read  # noqa: F401  (the demo app's fixtures)
 
@@ -160,7 +160,7 @@ import json as _json
 
 from flask import Flask
 
-import alert_store as store_module
+from app import alert_store as store_module
 
 ONLINE = "https://homeair.up.railway.app"
 SUB = {"endpoint": "https://fcm.googleapis.com/fcm/send/a", "keys": {"p256dh": "pk", "auth": "ak"}}

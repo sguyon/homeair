@@ -48,8 +48,8 @@ def compose_text():
 def with_hosts(text, cfg, find):
     """config.toml's text with `<kind>_host` set for each configured serial found on the Wi-Fi now and removed for the
     others (a host from an earlier run must not stay when its monitor isn't found). Returns (text, lines to print)."""
-    import config
-    import localnet
+    from app import config
+    from app import localnet
     from setup import NO_MONITOR
     mons = config.monitors(cfg)
     if not mons:
@@ -70,8 +70,8 @@ def with_hosts(text, cfg, find):
 
 
 def prepare(root, find=None):
-    import localnet
-    from config import ENV_FILE_MODE, ConfigError, env_key, load_config
+    from app import localnet
+    from app.config import ENV_FILE_MODE, ConfigError, env_key, load_config
     from setup import SETUP_CMD, saved_keys
     find = find or localnet.discover
     try:

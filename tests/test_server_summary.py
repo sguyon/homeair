@@ -1,6 +1,6 @@
 import server
-import sources
-from config import public_view
+from app import sources
+from app.config import public_view
 from conftest import SAMPLE_PAYLOAD
 
 
@@ -34,7 +34,7 @@ def test_read_carries_no_unread_fields(client):
 
 
 def test_zero_particle_limit_keeps_measured_actions_and_the_exact_line(client, monkeypatch):
-    from config import load_config
+    from app.config import load_config
     from conftest import REFERENCE_TOML
 
     monkeypatch.setattr(sources, "smoke_status", lambda: sources.no_smoke())
@@ -96,7 +96,7 @@ def test_home_without_outdoor_history_draws_no_model_past(monkeypatch):
 def test_outdoor_only_home_reads_nothing_indoors(client, monkeypatch):
     """An outdoor-only home: even if the page posts indoor readings, the summary has no CO₂ or humidity item, the
     toddler waits for an indoor monitor and the sinus profile runs on pollen alone."""
-    from config import load_config
+    from app.config import load_config
     from conftest import REFERENCE_TOML
     before = server.CFG
     server.use_config(load_config({"CONFIG_TOML": REFERENCE_TOML.replace('indoor = "apartment"\n', "")}))
@@ -180,7 +180,7 @@ def test_context_roads_sorted_for_the_sky(client, tmp_path, monkeypatch):   # Do
 
 
 def test_traffic_action_has_no_none_value_for_the_agent():
-    import agent_tools
+    from app import agent_tools
     item = {"label": "Traffic", "num": None, "unit": None, "ctx": "the BQE",
             "facts": {"roads": [{"name": "the BQE", "band": "within 500 m", "side": "E"}]}, "action": {"text": "x"}}
     assert agent_tools._value(item) == {"value": "within 500 m, E"}
@@ -198,7 +198,7 @@ def test_app_roads_keep_every_index_with_an_off_road_between(tmp_path):   # revi
 
 
 def test_agent_keeps_the_road_facts_on_any_action():
-    import agent_tools
+    from app import agent_tools
     item = {"facts": {"roads": [{"name": "the BQE", "band": "within 500 m", "side": "E", "arc": [74, 162], "lat": 40.7}]}}
     assert agent_tools._roads(item) == {"roads": [{"name": "the BQE", "band": "within 500 m", "side": "E", "reaching": True}]}
     assert agent_tools._roads({"facts": {}}) == {}

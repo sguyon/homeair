@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import pytest
-import config
+from app import config
 
 
 def home(people="", extra=""):
@@ -17,7 +17,7 @@ def home(people="", extra=""):
 
 
 def test_profile_layers_migration_and_runner_personal_lines():
-    import profile_rules as rules
+    from app import profile_rules as rules
 
     cfg = home("asthma=true\n", "[limits]\npm=15\npm_high=35\nrh_damp=60\nrh_stop=55\n")
     assert (
@@ -44,7 +44,7 @@ def test_profile_layers_migration_and_runner_personal_lines():
 
 
 def test_new_profiles_and_gas_are_opt_in_and_selection_is_atomic():
-    from onboarding import home_patch
+    from app.onboarding import home_patch
 
     cfg = home()
     assert cfg.profiles["asthma"] is False and cfg.profiles["over65"] is False
@@ -86,7 +86,7 @@ def observation(temp=21, pm=4, age=0, **extra):
     "temp,state", [(17.9, "cold"), (18, None), (26, None), (26.1, "warm")]
 )
 def test_indoor_temperature_boundaries_and_missing_outdoor(temp, state):
-    import indoor_rules
+    from app import indoor_rules
 
     result = indoor_rules.evaluate(home("over65=true\n"), observation(temp), None, NOW)
     assert result["temperature"] == state
@@ -108,7 +108,7 @@ def test_indoor_temperature_boundaries_and_missing_outdoor(temp, state):
     ],
 )
 def test_indoor_freshness_is_server_checked(age, extra, eligible):
-    import indoor_rules
+    from app import indoor_rules
 
     result = indoor_rules.evaluate(
         home("over65=true\nasthma=true\n"), observation(28, 20, age, **extra), None, NOW
@@ -118,7 +118,7 @@ def test_indoor_freshness_is_server_checked(age, extra, eligible):
 
 
 def test_gas_and_asthma_share_one_action_without_claiming_a_cause():
-    import indoor_rules
+    from app import indoor_rules
 
     for people, gas, line in [
         ("", True, 15),
@@ -134,7 +134,7 @@ def test_gas_and_asthma_share_one_action_without_claiming_a_cause():
 
 
 def card(cfg, row=None, outdoor=None, **changes):
-    import summary
+    from app import summary
 
     args = {
         "r": {"co2": 600, "rh": 45, "pm_now": 4},
@@ -190,7 +190,7 @@ def test_summary_keeps_temperature_visible_and_reconciles_window_conflicts():
     assert particle['action']['text']=='Reduce indoor particle sources'
     assert particle['why'].count('warm the room')==1
     for reason in ('rain','traffic'):
-        import indoor_rules
+        from app import indoor_rules
         warm=indoor_rules.evaluate(two,observation(29),measured,NOW,window_veto=reason)
         why=warm['items'][0]['why']
         assert reason in why.lower() and 'smoke, particles or pollen' not in why
@@ -209,7 +209,7 @@ def test_summary_keeps_temperature_visible_and_reconciles_window_conflicts():
 def test_new_window_advice_requires_measured_cleaner_cooler_outdoor_air(
     temp, pm, via, veto, can_air
 ):
-    import indoor_rules
+    from app import indoor_rules
     from dataclasses import replace
 
     cfg = home("over65=true\nasthma=true\n")

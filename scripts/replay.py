@@ -1,6 +1,6 @@
 """Replay the summary card on a week of real data, to review it before the page switches.
 
-    python3 tools/replay.py [days=7]
+    python3 scripts/replay.py [days=7]
 
 Writes internal/replay/<date>-<HHMM>.json (one card per snapshot: 8:00 AM, 3:40 PM, 9:30 PM) and
 internal/replay/gallery.html. internal/ is gitignored: these are the household's real readings, and the repo is
@@ -21,7 +21,7 @@ sys.path.insert(0, ROOT)
 import requests  # noqa: E402
 
 import server  # noqa: E402  (loads .env and the config; gives api_get, the limits, the home and the road)
-import summary  # noqa: E402
+from app import summary  # noqa: E402
 
 OUT = os.path.join(ROOT, "internal", "replay")
 SNAPSHOTS = [(8, 0), (15, 40), (21, 30)]

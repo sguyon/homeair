@@ -59,7 +59,7 @@ test('setup reloads the current step after a save conflict without dropping the 
 
 test('the page uses the new summary card, not the old headline and need cards', async () => {
   const { readFile } = await import('node:fs/promises');
-  const html = await readFile(new URL('index.html', root), 'utf8');
+  const html = await readFile(new URL('templates/index.html', root), 'utf8');
   assert.match(html, /id="summary"/);
   assert.doesNotMatch(html, /id="s-cards"/);
   assert.doesNotMatch(html, /id="lead"/);
@@ -1149,7 +1149,7 @@ test('an empty dashboard cannot restore a cached all-clear when analysis fails',
 // Everything about the home comes from the server's config (window.APP), never from the page's own files.
 test('no home is hardcoded in the page', async () => {
   const { readdir, readFile } = await import('node:fs/promises');
-  const files = ['index.html', ...(await readdir(new URL('static/', root))).filter(f => f.endsWith('.js')).map(f => 'static/' + f)];
+  const files = ['templates/index.html', ...(await readdir(new URL('static/', root))).filter(f => f.endsWith('.js')).map(f => 'static/' + f)];
   const found = [];
   for (const f of files) {
     const text = await readFile(new URL(f, root), 'utf8');
@@ -1389,7 +1389,7 @@ test('the Sources label names only the sources that are on', () => {
 });
 
 test('home menu edits open the matching setup section, including equipment', () => {
-  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const html = readFileSync(new URL('templates/index.html', root), 'utf8');
   const panel = html.slice(html.indexOf('id="home-panel"'), html.indexOf('id="home-source-state"'));
   for (const [label, step, anchor] of [['location', 'location', ''], ['profiles', 'profiles', ''], ['equipment', 'profiles', '#equipment-choices'], ['monitors', 'monitors', '']]) {
     assert.ok(panel.includes(`href="/setup?step=${step}&amp;return=home${anchor}" aria-label="Edit ${label}">Edit</a>`));
@@ -1416,13 +1416,13 @@ test('in the demo the line says the monitors are made up and links nothing', () 
 });
 
 test('the page has the credit line in the neighborhood section', () => {
-  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const html = readFileSync(new URL('templates/index.html', root), 'utf8');
   assert.match(html, /id="nb-credit"/);
   assert.match(readFileSync(new URL('static/app.js', root), 'utf8'), /creditHtml\(/);
 });
 
 test('index.html makes no AirGradient claim in the static credit line', () => {
-  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const html = readFileSync(new URL('templates/index.html', root), 'utf8');
   assert.match(html, /<p class="nb-credit" id="nb-credit"><\/p>/);
 });
 
@@ -1431,7 +1431,7 @@ test("the Roads row names the roads followed and says when their exhaust is like
   assert.equal(home.roadsFollowedText([{ name: 'the BQE' }, { name: 'Kent Avenue' }]), 'Roads followed: the BQE and Kent Avenue.');
   assert.match(home.roadsWhenText(1), /^Its exhaust is likely to reach your home when the wind blows from the road toward it in the road’s busy hours, or in calm air before sunrise\.$/);
   assert.match(home.roadsWhenText(2), /^Their exhaust/);
-  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const html = readFileSync(new URL('templates/index.html', root), 'utf8');
   assert.match(html, /<b>Roads<\/b><em>OpenStreetMap · traffic data<\/em>/);
   assert.match(html, /It shows when exhaust is likely, not how much\./);
   assert.doesNotMatch(html, /Hour × wind|Pressure is those two multiplied/);
@@ -1609,7 +1609,7 @@ test('PM2.5 words compare the rounded reading, like the server', () => {
 
 // The Home menu's rows: no (i) buttons; a source row explains itself on hover, focus or a tap, like the profile chips.
 test('home menu rows carry their explanation as a row tooltip, not an (i) button', () => {
-  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const html = readFileSync(new URL('templates/index.html', root), 'utf8');
   const css = readFileSync(new URL('static/home-panel.css', root), 'utf8');
   const lists = [...html.matchAll(/<ul class="plist">([\s\S]*?)<\/ul>/g)].map(m => m[1]);
   assert.equal(lists.length, 3);
@@ -1690,7 +1690,7 @@ test('pollen without a key (a public monitor, or a home with no key) is Off, kee
 });
 
 test('the page never mentions the config', () => {
-  const html = readFileSync(new URL('index.html', root), 'utf8').replace(/<!--[\s\S]*?-->/g, '').replace(/<script>[\s\S]*?<\/script>/g, '')
+  const html = readFileSync(new URL('templates/index.html', root), 'utf8').replace(/<!--[\s\S]*?-->/g, '').replace(/<script>[\s\S]*?<\/script>/g, '')
     .replace(/<article class="card no-token-card"[\s\S]*?<\/article>/, '');   // the setup state ("Config loaded, add your token"): for whoever is setting it up, decided in the spec
   assert.doesNotMatch(html, /config/i);
   for (const id of ['pollen', 'smoke', 'nearby', 'road']) for (const st of ['off', 'not_set_up']) for (const pub of [false, true]) {
@@ -1723,7 +1723,7 @@ test("a public monitor with no history: one line, not three empty charts", () =>
   const html = home.noHistoryHTML();
   assert.match(html, /<b>No past readings for this monitor<\/b>/);
   assert.match(html, /<span>AirGradient's map has none for it right now\. Today's forecast is in the summary\.<\/span>/);
-  assert.match(readFileSync(new URL('index.html', root), 'utf8'), /id="hist-none"[^>]* hidden/);
+  assert.match(readFileSync(new URL('templates/index.html', root), 'utf8'), /id="hist-none"[^>]* hidden/);
 });
 
 test('the neighborhood calls the shown monitor This on a public page, You at home', () => {
@@ -1837,7 +1837,7 @@ test("each real neighbor row links to AirGradient's map in a new tab; made-up on
 });
 
 test("the neighborhood header has no map button; the map reads the corrected PM2.5", () => {
-  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const html = readFileSync(new URL('templates/index.html', root), 'utf8');
   assert.doesNotMatch(html, /Open the map/);
   assert.doesNotMatch(html, /data-app="map-area"/);
   const map = readFileSync(new URL('static/map.js', root), 'utf8');
@@ -1915,7 +1915,7 @@ test('the page opens one row at a time, in place, and the neighborhood links to 
   assert.match(nb, /nbRowHTML\([^)]*n\.locationId === state\.nbOpen\)/);
   const h = readFileSync(new URL('static/home.js', root), 'utf8'), rowsJs = h.slice(h.indexOf('const NB_COLS'), h.indexOf('function lastReadingText'));
   for (const text of [nb, rowsJs]) assert.doesNotMatch(text, /\?monitor=|Switch to this monitor/);
-  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const html = readFileSync(new URL('templates/index.html', root), 'utf8');
   assert.match(html, /<th class="nbbar">.*<\/th><th class="nb-tg"><\/th><\/tr><\/thead><tbody id="nb">/);
 });
 
@@ -1940,7 +1940,7 @@ test("at home, the You row reads the outdoor card's PM2.5 (the row, the lead and
 
 test('neighborhood: the map and road details stay visible, nearby readings have their own closed disclosure', () => {
   const app = readFileSync(new URL('static/app.js', root), 'utf8');
-  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const html = readFileSync(new URL('templates/index.html', root), 'utf8');
   assert.match(html, /<h2\b[^>]*>Neighborhood<\/h2>/);
   assert.doesNotMatch(html + app, /nb-sub|nb-foot|nb-why/);
   // The headline, map and key (wind first), road details, then the readings disclosure with the comparison and table.
@@ -2461,7 +2461,7 @@ test("monitorPill: an indoor-only home's chosen public monitor shows live, an es
 });
 
 test('the demo has one top area above the page, empty and hidden until the demo draws it; the band and the dark bar are gone', () => {
-  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const html = readFileSync(new URL('templates/index.html', root), 'utf8');
   assert.match(html, /<header class="demo-top" id="demo-top" hidden><\/header>/);
   assert.ok(html.indexOf('id="demo-top"') < html.indexOf('<div class="page">'));
   assert.doesNotMatch(html, /entry-band|demo-bar/);
@@ -2485,7 +2485,7 @@ test('readingsState: fresh up to 10 min, otherwise when the readings are from, i
 test('the logo follows freshness: green while fresh, grey when stale, offline or not loaded; never amber or red', () => {
   const app = readFileSync(new URL('static/app.js', root), 'utf8');
   const css = readFileSync(new URL('static/app.css', root), 'utf8');
-  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const html = readFileSync(new URL('templates/index.html', root), 'utf8');
   const show = app.slice(app.indexOf('function showUpdated'), app.indexOf('function startSpin'));
   assert.match(show, /readingsState\(lastStamp, readingsNow\(\), \{ offline, failed: loadFailed, tz: TZ \}\)/);
   assert.match(show, /mark\.classList\.toggle\('is-stale', !s\.fresh\)/);
@@ -2761,7 +2761,7 @@ test('the Air switch alone turns the air effects on and off, and a saved Haze ch
   assert.deepEqual(shown({ sky: true, wind: true, air: false }), { enabled: false, air: false }, 'Air off: no air effects, whatever the sky');
   assert.deepEqual(shown({ sky: true, wind: true, haze: false }), { enabled: false, air: false }, 'a saved Haze off is Air off');
   assert.deepEqual(shown({ sky: true, wind: true, haze: true }), { enabled: true, air: true });
-  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const html = readFileSync(new URL('templates/index.html', root), 'utf8');
   assert.match(html, /<b>Air<\/b>/); assert.doesNotMatch(html, /fx-on-haze|sky-haze/);
 });
 

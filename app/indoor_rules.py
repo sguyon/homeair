@@ -6,7 +6,7 @@ identity and source together; estimates are never eligible outdoor observations.
 
 import math
 from datetime import datetime, timedelta
-import profile_rules
+from app import profile_rules
 
 RULE_READING_MAX_AGE = timedelta(
     minutes=10

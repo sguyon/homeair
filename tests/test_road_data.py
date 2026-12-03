@@ -6,12 +6,12 @@ from types import SimpleNamespace
 import json
 import tomllib
 import pytest
-import road_data
+from app import road_data
 import server
-from config import load_config, set_roads
-from roads import RoadFile, entry, find_roads, haversine_m
+from app.config import load_config, set_roads
+from app.roads import RoadFile, entry, find_roads, haversine_m
 from road_fixture import Catalog
-from road_data import ROUTE_CLIP_M, ROUTE_TOLERANCE_M, route_stretch
+from app.road_data import ROUTE_CLIP_M, ROUTE_TOLERANCE_M, route_stretch
 
 FIXTURES = Path(__file__).parent / "fixtures" / "roads"
 CLIP_FILE = RoadFile.load(FIXTURES / "nyc-2026-11-21-clip.json.gz")

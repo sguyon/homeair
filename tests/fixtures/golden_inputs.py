@@ -8,7 +8,7 @@ Times are New York local, as Open-Meteo returns them for the reference home.
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import sources
+from app import sources
 
 TZ = ZoneInfo("America/New_York")
 MORNING = datetime(2026, 4, 21, 7, 45, tzinfo=TZ)   # the brief's moment: in the morning rush

@@ -16,7 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # the app's roads.py holds the geometry helpers
-from roads import EARTH_R_M, haversine_m, local_xy, seg_distance  # noqa: E402
+from app.roads import EARTH_R_M, haversine_m, local_xy, seg_distance  # noqa: E402
 from us_geometry import GeometryClipper  # noqa: E402
 
 # BTS NTAD ArcGIS item 5e6a977c2d7c4ec1bdc82e684d3384f2; HPMS2024.zip is 2,623,940,113 bytes.

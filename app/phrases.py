@@ -9,7 +9,7 @@ skipped, so no sentence ever prints an empty slot. Every number comes from the f
 """
 import re
 
-import profile_rules
+from app import profile_rules
 
 # the server fills the limits and the monitor labels from the config at import. co2_outdoor is the usual outdoor CO₂
 # in ppm (the global average is about 420), the floor a short airing brings a room toward. PLACE_DEFAULTS: the monitor

@@ -78,7 +78,7 @@ for name in filter(None, files):
         target = dest / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
-page = dest / 'index.html'
+page = dest / 'templates' / 'index.html'
 page.write_text(page.read_text().replace('</body>', '<script type="module" src="/static/setup-shot.js"></script></body>'))
 PY
 }

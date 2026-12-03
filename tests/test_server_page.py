@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 import server
-from config import public_view
+from app.config import public_view
 
 
 def app_config(html):
@@ -62,7 +62,7 @@ def test_no_road_no_route(monkeypatch, client):
 
 
 def test_region_is_optional_text(tmp_path):
-    from config import ConfigError, load_config
+    from app.config import ConfigError, load_config
     import pytest
     example = (Path(__file__).resolve().parent.parent / "config.example.toml").read_text(encoding="utf-8")
     assert public_view(server.CFG)["place"]["region"] == "New York"   # the reference config

@@ -6,9 +6,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-import agent_tools
+from app import agent_tools
 import server
-import sources
+from app import sources
 from test_sources import wifi  # noqa: F401  (the fixture: a home with serials and a stub poller)
 
 MCP = "/mcp"
@@ -134,7 +134,7 @@ def test_agent_keeps_severe_actions_when_more_than_three_actions_compete(client,
 
 
 def test_agent_reports_unavailable_analysis_without_an_all_clear(client, live_readings, monkeypatch):
-    import summary
+    from app import summary
 
     def fail(**inputs):
         raise ValueError("Synthetic analysis failure")
@@ -195,7 +195,7 @@ def test_inputs_word_a_stale_monitor_and_a_fallen_back_source():
     reading = {"at": "2026-11-24T10:00:00Z", "stale": True}
     entry = agent_tools._monitor_input(reading, {"via": "local", "stale": True}, "indoor", {"place": {"indoor": "Bedroom"}})
     assert entry == {"status": "stale", "source": "the monitor's last stored reading", "at": reading["at"]}
-    import air_read
+    from app import air_read
     words = air_read.source_inputs({}, [], {"kind": "model", "fallback": "monitor"})["outdoor"]
     assert words["status"] == "ok" and "isn't reporting" in words["source"]
     merged = agent_tools._merge_inputs({"outdoor": {"status": "ok", "source": "a public monitor nearby"}},

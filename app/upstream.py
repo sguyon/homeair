@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 import requests
 
-import budgets
+from app import budgets
 
 APP_VERSION = "v0.1"   # the release (server.py shows it on the page's build line)
 USER_AGENT = f"HomeAir/{APP_VERSION.lstrip('v')}"   # the version comes from APP_VERSION, so a release bump updates it

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from config import Config, ConfigError, bearing_in, load_config, public_view, toward_range
+from app.config import Config, ConfigError, bearing_in, load_config, public_view, toward_range
 
 REPO = Path(__file__).resolve().parent.parent
 EXAMPLE = (REPO / "config.example.toml").read_text(encoding="utf-8")
@@ -250,7 +250,7 @@ def test_limits_in_order_load():
 
 def test_place_is_rounded_to_about_a_kilometer(tmp_path):
     """The home's position leaves the server (weather, pollen): it's rounded whatever the file says."""
-    import config as cfgmod
+    from app import config as cfgmod
     text = (cfgmod.ROOT / "config.example.toml").read_text()
     import re as _re
     text = _re.sub(r"(?m)^lat\s*=.*$", "lat = 40.712345", text)
@@ -393,7 +393,7 @@ def test_host_must_be_a_private_ipv4_with_a_serial(tmp_path, host, serial, ok):
 
 def test_set_monitor_keys_keeps_comments_and_order():
     """The app rewrites the household's hand-edited file: only the monitor keys change, every other line stays."""
-    from config import set_monitor_keys
+    from app.config import set_monitor_keys
     ref = (Path(__file__).parent / "fixtures" / "config_reference.toml").read_text(encoding="utf-8")
     text = "# my home, edited by hand\n" + ref.replace('outdoor = "backyard"\n', 'outdoor = "backyard"\noutdoor_id = 5  # old\n')
     out = set_monitor_keys(text, {"indoor": {"indoor_id": 7, "indoor_host": None},
@@ -412,7 +412,7 @@ def test_set_monitor_keys_keeps_comments_and_order():
 def test_backup_config_copies_and_keeps_the_newest_five(tmp_path):
     """A backup is what the household's undo rests on: same bytes and mode, and the oldest go, not the newest."""
     import os
-    from config import BACKUPS_KEPT, backup_config
+    from app.config import BACKUPS_KEPT, backup_config
     cfg = tmp_path / "config.toml"
     made = []
     for n in range(BACKUPS_KEPT + 2):
@@ -427,7 +427,7 @@ def test_backup_config_copies_and_keeps_the_newest_five(tmp_path):
 
 def test_local_timezone_prefers_tz_then_the_localtime_link_then_utc(tmp_path):
     # setup writes this into a new home: a wrong name would fail every load, so a bad TZ must fall through.
-    from config import local_timezone
+    from app.config import local_timezone
     link = tmp_path / "localtime"
     link.symlink_to("/usr/share/zoneinfo/America/Chicago")
     assert local_timezone({"TZ": "Europe/Paris"}, link) == "Europe/Paris"
@@ -437,7 +437,7 @@ def test_local_timezone_prefers_tz_then_the_localtime_link_then_utc(tmp_path):
 
 def test_a_home_without_a_place_is_valid_but_half_a_place_is_not(tmp_path):
     """Setup writes only the timezone; a name or one coordinate alone is a typo, not a home without a place."""
-    from config import located
+    from app.config import located
     cfg = load_config({"CONFIG_TOML": '[place]\ntimezone = "UTC"\nindoor = "Home"\nindoor_serial = "84fce602549c"\n'}, tmp_path)
     assert not located(cfg) and cfg.place.lat is None and cfg.outdoor_from is None
     view = public_view(cfg)
@@ -452,7 +452,7 @@ def test_a_home_without_a_place_is_valid_but_half_a_place_is_not(tmp_path):
 import difflib
 import tomllib
 
-from config import online_roads, set_road_on, set_roads
+from app.config import online_roads, set_road_on, set_roads
 
 REFERENCE_TEXT = (REPO / "tests" / "fixtures" / "config_reference.toml").read_text(encoding="utf-8")
 BQE_ENTRY = {"name": "the BQE", "kind": "highway", "key": "bqe", "data": "nyc.json.gz", "country": "US",
@@ -479,7 +479,7 @@ def test_roads_round_trip_and_the_hand_set_road_is_untouched(tmp_path):
 
 
 def roads_sectors():
-    from roads import SECTORS
+    from app.roads import SECTORS
     return SECTORS
 
 

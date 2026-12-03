@@ -12,9 +12,9 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-import config
-import history_store
-from alert_rules import BASELINE_ALL, QUIET_DEFAULT, Phone, Sent
+from app import config
+from app import history_store
+from app.alert_rules import BASELINE_ALL, QUIET_DEFAULT, Phone, Sent
 
 ALERTS_FILE = "alerts.sqlite"   # the file's name, beside the history store
 MAX_PHONES = 10                 # phones one home can add: the page is public to anyone who can reach it, so this caps what a stranger can store

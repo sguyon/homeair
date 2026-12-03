@@ -11,7 +11,7 @@ import pytest
 import requests
 
 import server
-import sources
+from app import sources
 
 TOKEN = "made-up-airgradient-token"
 REAL_GET = requests.get   # the fake cloud tests send real requests to it, on loopback
@@ -340,7 +340,7 @@ def test_another_writer_winning_during_validation_is_not_overwritten(local, monk
 
 
 def test_failed_atomic_replace_keeps_original_and_cleans_temp_files(local, monkeypatch):
-    import config
+    from app import config
     server.env_path.write_text("OTHER=keep\n")
     def fail(*a):
         raise OSError("disk failure")
@@ -758,7 +758,7 @@ def later(local, monkeypatch, tmp_path):
     """A home whose config is a file, the fake cloud on loopback, history fills run inline. Gives the client, a helper that
     writes the config and switches the server to it, the fake cloud, and the cloud paths asked (without the token)."""
     import threading
-    from config import load_config
+    from app.config import load_config
     from scripts import fake_airgradient as fake
     cloud = fake.make_server(0)
     threading.Thread(target=cloud.serve_forever, daemon=True).start()
@@ -803,8 +803,8 @@ def wifi_home(monkeypatch, tmp_path, home):
     """HOME_TOML read on the Wi-Fi, no token: a poller that has read both monitors once, and a store holding a reading of
     each from two days ago, so the week has gaps to fill."""
     from datetime import datetime, timedelta, timezone
-    import localnet
-    from history_store import HistoryStore
+    from app import localnet
+    from app.history_store import HistoryStore
     path = home(HOME_TOML, "local")
     payload = {"pm02": 5.3, "pm02Compensated": 4.2, "rco2": 612, "atmp": 21.4, "rhum": 40.1, "firmware": "3.7.1"}
     memory = type("Memory", (), {"get": lambda self, serial: ("127.0.0.1", 80), "remember": lambda self, serial, address, port=80: None})()

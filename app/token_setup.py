@@ -8,7 +8,7 @@ from collections import deque
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from config import env_key, parse_dotenv, real_value
+from app.config import env_key, parse_dotenv, real_value
 
 # Hosting environment markers: any one (even empty) means keys belong in the host's settings.
 HOSTED_MARKERS = ("RAILWAY_ENVIRONMENT", "RAILWAY_PROJECT_ID", "VERCEL", "RENDER", "FLY_APP_NAME", "K_SERVICE", "DYNO",

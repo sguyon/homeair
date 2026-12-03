@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-import roads
+from app import roads
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests" / "fixtures" / "roads" / "tiny.geojsonseq"

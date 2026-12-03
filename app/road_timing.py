@@ -11,7 +11,7 @@ scripts/roads/speeds.py and docs/roads.md."""
 from datetime import date, datetime, time, timedelta, timezone
 from itertools import zip_longest
 
-from roads import DEFAULT_RUSH, reaches
+from app.roads import DEFAULT_RUSH, reaches
 
 CALM_KMH = 7  # km/h, about 2 m/s: an unverified cutoff for the calm-reach rule
 CALM_BEFORE_SUNRISE_H = 2  # h: Hu et al. 2009 measured long reach 1–2 h before sunrise; background within about 300 m after

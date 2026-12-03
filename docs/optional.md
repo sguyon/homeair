@@ -83,7 +83,7 @@ Roads **© OpenStreetMap contributors**, ODbL 1.0. See [data and license](roads.
 A new profile is a code change. The existing IDs are `toddler` (Kids), `asthma`, `sinus` (Allergies), `over65` and `runner`. The new Asthma and Over 65 profiles are off until selected.
 
 - Add the label, description and any limit changes to `profile_rules.REGISTRY`. `config.PROFILES` and the setup list use that registry.
-- Add the person's state in `summary.profiles_row`. Indoor temperature and particle actions use the pure helpers in `indoor_rules.py`.
+- Add the person's state in `summary.profiles_row`. Indoor temperature and particle actions use the pure helpers in `app/indoor_rules.py`.
 - Add the icon to `static/icons/profiles.svg` and its mappings in the page and setup scripts. The Home menu builds its list from the registry.
 - Add a commented setting in `config.example.toml` and synthetic cases in `demo/moments.py`. Run the affected profile, Summary, page, tool and alert checks.
 

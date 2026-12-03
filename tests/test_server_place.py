@@ -1,8 +1,8 @@
 """The place-dependent fetchers take a place and default to the home, with place-specific keys."""
 import server
-import sources
-import summary as summary_rules
-from config import Here, airgradient_map
+from app import sources
+from app import summary as summary_rules
+from app.config import Here, airgradient_map
 
 BANGKOK = Here("m1", 13.9, 100.5, "Asia/Bangkok")
 
@@ -185,8 +185,8 @@ PLACELESS = '[place]\ntimezone = "America/New_York"\nindoor = "Home"\nindoor_ser
 def test_no_place_calls_nothing_outside(monkeypatch):
     """A home found on the Wi-Fi has no place yet: no source may send None coordinates to Open-Meteo, NOAA, Google or the
     map (existing tests don't cover it: they all run a located home)."""
-    import publicmap
-    from config import located, load_config
+    from app import publicmap
+    from app.config import located, load_config
     calls = []
 
     def outside(*a, **k):

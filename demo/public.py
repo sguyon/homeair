@@ -9,8 +9,8 @@ model's past. demo/data.py wires these in.
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import publicmap
-from config import Here, place_links
+from app import publicmap
+from app.config import Here, place_links
 
 MONITOR_TTL = 300   # s: how long a monitor's weather and model stay fresh in the cache (5 min)
 # cache keys one for every monitor (and a home), kept in the real cache with their own ttl: NOAA's smoke polygons,

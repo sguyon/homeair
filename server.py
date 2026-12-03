@@ -22,20 +22,20 @@ from zoneinfo import ZoneInfo
 
 from flask import Flask, Response, g, jsonify, request, send_file, make_response, redirect, render_template
 
-import budgets
-import config as config_mod
-import localnet
-import onboarding
-import publicmap
-import place_lookup
-import phrases
-import road_data
-import roads as roads_mod
-import token_setup
-import upstream
-from alert_rules import OFFLINE_AFTER, QUIET_DEFAULT
-import summary as summary_rules
-from config import (parse_dotenv, ROAD_FOUND, ConfigError, add_key, backup_config, config_path, env_key,
+from app import budgets
+from app import config as config_mod
+from app import localnet
+from app import onboarding
+from app import publicmap
+from app import place_lookup
+from app import phrases
+from app import road_data
+from app import roads as roads_mod
+from app import token_setup
+from app import upstream
+from app.alert_rules import OFFLINE_AFTER, QUIET_DEFAULT
+from app import summary as summary_rules
+from app.config import (parse_dotenv, ROAD_FOUND, ConfigError, add_key, backup_config, config_path, env_key,
                     load_config, public_view, monitors as config_monitors, real_value, replace_text, route_path,
                     set_monitor_keys, set_road_on, write_env_key)
 
@@ -47,11 +47,11 @@ if env_path.exists():
 
 # Reloading server has always reset its cache, pools, and demo replacements.
 # Reset the moved state too, before applying this startup's config and mode.
-for module_name in ("sources", "air_read"):
+for module_name in ("app.sources", "app.air_read"):
     if module_name in sys.modules:
         importlib.reload(sys.modules[module_name])
-import sources
-import air_read
+from app import sources
+from app import air_read
 
 sources.runtime = air_read.runtime = sys.modules[__name__]
 
@@ -177,9 +177,9 @@ def start_local_reads(initial=None):
     """The history store and the poller for the config's monitors with a serial. Only a config that holds serials:
     the tests' reference config has none, so they never browse."""
     global STORE, POLLER
-    import address_memory
-    import history_store
-    import localnet
+    from app import address_memory
+    from app import history_store
+    from app import localnet
     STORE = STORE or history_store.HistoryStore(history_store.store_path())
     poller = localnet.Poller(config_monitors(CFG), browse=localnet.environment_blocker() is None,
                              on_row=lambda row: STORE.add(row["serialno"], row),
@@ -213,13 +213,15 @@ def get_build_info():
     return f"{APP_VERSION} · {commit} · {sources.local_now().strftime('%H:%M:%S %Z')}"
 
 
+PWA_DIR = Path("app/pwa")  # disk location of the resources still served at the site root
 _ASSET_HASHES = {}   # path -> ((mtime, size), hash): each file is hashed once, again only when it changes on disk
 
 
 def asset_version(rel_path):
     """Short content hash of a file in static/, so a changed file gets a new URL and no cache serves the old one.
     Hashed once per file and kept; a file edited while the server runs (local work) gets a new hash on its next use."""
-    path = Path(__file__).parent / rel_path.lstrip("/")
+    name = rel_path.lstrip("/")
+    path = Path(__file__).parent / (PWA_DIR / name if name == "manifest.json" else name)
     try:
         st = path.stat()
         stamp = (st.st_mtime_ns, st.st_size)
@@ -524,7 +526,7 @@ def demo_head_tags():
 def render_page(error=None, status=200, card=False):
     """The missing-token card works without JavaScript; no credential is ever embedded in the page.
     card: show the token card even where the page would show the demo or the home (/connect, an expired form)."""
-    html_path = Path(__file__).parent / "index.html"
+    html_path = Path(app.root_path) / app.template_folder / "index.html"
     html = inline_touch_icon(tag_env(version_assets(html_path.read_text())))
     html = html.replace("</head>", demo_head_tags() + "</head>", 1)
     browser = None
@@ -853,7 +855,7 @@ def inject_app(html, setup_page=False, empty_home=False):
     """The home's config for the page's scripts (config.public_view), as window.APP before the first of them.
     Every "<" is escaped (\\u003c, still the same JSON) so no config value can close the script or open a comment."""
     now = None if setup_page else page_clock()   # the token card never shows the demo's moments
-    import alerts   # here: server.py imports it at the end, after the routes
+    from app import alerts   # here: server.py imports it at the end, after the routes
     alerts_state = alerts.available(request, demo=MODE == "demo", reading=reads_home())   # where this request's page can turn alerts on
     page_state = ({"state": "empty", "setup_edit": onboarding_writable()} if empty_home
                   else {"state": "no_token"} if MODE == "no_token" or setup_page
@@ -1412,7 +1414,7 @@ start_road_data()
 
 @app.route("/manifest.json")
 def manifest():
-    path = Path(__file__).parent / "manifest.json"
+    path = Path(__file__).parent / PWA_DIR / "manifest.json"
     env = icon_env()
     data = json.loads(path.read_text())
     if env:   # the installed app gets the DEV / PREVIEW icons and name too
@@ -1445,7 +1447,7 @@ def root_icon():
 
 @app.route("/sw.js")
 def service_worker():
-    return send_file(Path(__file__).parent / "sw.js", mimetype="application/javascript")
+    return send_file(Path(__file__).parent / PWA_DIR / "sw.js", mimetype="application/javascript")
 
 
 @app.route("/health")
@@ -1700,7 +1702,7 @@ def monitors():
     place, asked only when someone opens the picker or searches. Demo only."""
     if MODE != "demo":
         return jsonify({"error": "not found"}), 404
-    import publicmap
+    from app import publicmap
     from demo import public
     lat, lon = request.args.get("lat"), request.args.get("lon")
     if lat is None and lon is None:
@@ -1720,7 +1722,7 @@ def monitors():
     return jsonify({"near": near, "monitors": publicmap.nearest(rows, lat, lon)})
 
 
-import mcp_server   # /mcp for AI assistants and /api/agent/* for the skill (agent_tools.py: the tools and their answers)
+from app import mcp_server   # /mcp for AI assistants and /api/agent/* for the skill (agent_tools.py: the tools and their answers)
 mcp_server.init(app, lambda: {**page_view(), "real_clock": page_clock() is None})   # a lambda: the demo replaces page_view below
 
 
@@ -1732,8 +1734,8 @@ _alert_store_lock = threading.Lock()
 def alert_store_now():
     """The phones' store (alert_store.py), or None until push keys are set and always in the demo."""
     global ALERT_STORE
-    import alert_store
-    import alerts
+    from app import alert_store
+    from app import alerts
     with _alert_store_lock:
         if ALERT_STORE is None and MODE != "demo" and alerts.push_keys_set():
             ALERT_STORE = alert_store.AlertStore(alert_store.alerts_path())
@@ -1751,14 +1753,14 @@ def start_alerts():
     both push keys (setup makes them); under gunicorn's one worker, so each alert is sent once. Again after a token is
     saved: a copy that had nothing to read then starts."""
     global ALERTS
-    import alerts
+    from app import alerts
     if ALERTS or not reads_home() or not alerts.push_keys_set():
         return
     ALERTS = alerts.Checker(app, alert_store_now(), tz=HOME_TZ or timezone.utc)
     ALERTS.start()
 
 
-import alerts
+from app import alerts
 alerts.init(app, alert_store_now, demo=lambda: MODE == "demo", reading=reads_home, tz=HOME_TZ or timezone.utc)   # /api/alerts: turn alerts on, choose, test, turn off
 start_alerts()
 
@@ -1767,9 +1769,9 @@ if MODE == "demo":   # every outside source becomes made-up data, generated per 
     from demo import data as demo_data
     demo_data.install(sys.modules[__name__], request_moment)
 
-# Compatibility for tools/replay.py and the unchanged golden test.
-from sources import api_get, local_now
-from air_read import road_traffic, rush_windows
+# Compatibility for scripts/replay.py and the unchanged golden test.
+from app.sources import api_get, local_now
+from app.air_read import road_traffic, rush_windows
 
 
 def write_pid_file():

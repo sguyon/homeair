@@ -13,11 +13,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-import road_data
+from app import road_data
 import server
-import sources
-from config import ConfigError, load_config, online_roads, set_roads
-from roads import SECTORS, RoadFile, entry, find_roads, haversine_m, sectors
+from app import sources
+from app.config import ConfigError, load_config, online_roads, set_roads
+from app.roads import SECTORS, RoadFile, entry, find_roads, haversine_m, sectors
 from scripts import setup
 
 FIXTURES = Path(__file__).parent / "fixtures" / "roads"

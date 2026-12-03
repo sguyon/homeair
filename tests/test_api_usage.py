@@ -7,10 +7,10 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import requests
 
-import budgets
+from app import budgets
 import server
-import sources
-import upstream
+from app import sources
+from app import upstream
 
 
 class Resp:
@@ -236,7 +236,7 @@ class Answer:
 
 
 def test_every_outbound_call_says_who_is_calling(monkeypatch):
-    import publicmap
+    from app import publicmap
     seen = []
 
     def get(url, params=None, headers=None, **kw):
@@ -276,7 +276,7 @@ def test_every_outbound_call_says_who_is_calling(monkeypatch):
 
 
 def test_a_429_pauses_every_airgradient_source_for_its_retry_after_and_alerts_once(monkeypatch, caplog):
-    import publicmap
+    from app import publicmap
     calls = []
     monkeypatch.setattr(sources.requests, "get", lambda url, **kw: Answer({"data": []}))
     publicmap.fetch_area(40.7, -74.0, 16)   # the map: another host, not paused
@@ -370,7 +370,7 @@ def near_home(i, km_north, **extra):
 
 @pytest.fixture
 def area(live, monkeypatch):
-    import publicmap
+    from app import publicmap
     rows = [near_home(1, 2), near_home(2, 5), near_home(3, 40), near_home(4, 0.05)]   # beyond 15 km; the home's own
     calls = []
 
@@ -389,7 +389,7 @@ def area_key():
 
 
 def test_nearby_is_one_area_call_per_fifteen_minutes(area):
-    import publicmap
+    from app import publicmap
     c, calls = area
     first = c.get("/api/neighborhood").get_json()
     assert [n["locationId"] for n in first] == [9001, 9002]   # within 15 km, the home's own outdoor monitor left out

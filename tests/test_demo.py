@@ -512,7 +512,7 @@ def test_sky_particles_story(c):
 @pytest.mark.parametrize("moment", ("sky-smoke", "sky-smoke-damp"))
 def test_smoke_windows_reopen_at_first_clean_forecast_hour(c, moment):
     from demo.moments import moment_for
-    from summary import OUTLOOK_HOURS
+    from app.summary import OUTLOOK_HOURS
 
     now = moment_for(moment).at
     summary = read(c, moment)["summary"]

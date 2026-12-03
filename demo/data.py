@@ -19,8 +19,8 @@ from time import monotonic
 
 import requests
 
-import publicmap
-from summary import corrected_pm
+from app import publicmap
+from app.summary import corrected_pm
 
 from . import public
 from .moments import MOMENTS, SAMPLES, SOURCE_MONITOR_ID, TZ, data_key, moment_for
@@ -554,8 +554,8 @@ def install(server, moment_for_request):
             # a hidden one-monitor case: its place without the monitor it lacks, and its source (config.public_view)
             of = m.outdoor_from
             if m.profiles is not None:
-                from config import PROFILES
-                import profile_rules
+                from app.config import PROFILES
+                from app import profile_rules
                 selected = {key: key in m.profiles for key in PROFILES}
                 view = {**view, 'profiles': selected, 'stove': m.stove,
                         'limits': profile_rules.values(profile_rules.resolve(selected))}

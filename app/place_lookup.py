@@ -14,9 +14,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
 
-from config import PLACE_DECIMALS
-from roads import haversine_m
-import upstream
+from app.config import PLACE_DECIMALS
+from app.roads import haversine_m
+from app import upstream
 
 PHOTON_ORIGIN = "https://photon.komoot.io"
 SEARCH_URL = PHOTON_ORIGIN + "/api/"

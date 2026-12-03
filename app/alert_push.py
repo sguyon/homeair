@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import requests
 from pywebpush import WebPushException, webpush
 
-from config import env_key
+from app.config import env_key
 
 log = logging.getLogger("aq.alert_push")
 

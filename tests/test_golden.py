@@ -66,7 +66,7 @@ def config_from(**changes):
     for s in raw.get("pollen_seasons", []):
         lines.append("[[pollen_seasons]]")
         lines += [f"{k} = {toml(v)}" for k, v in s.items()]
-    from config import load_config
+    from app.config import load_config
     return load_config({"CONFIG_TOML": "\n".join(lines)})
 
 

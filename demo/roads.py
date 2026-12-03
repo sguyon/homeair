@@ -6,8 +6,8 @@ import json
 import os
 from pathlib import Path
 
-import road_data
-from roads import haversine_m, local_xy
+from app import road_data
+from app.roads import haversine_m, local_xy
 
 PACKAGE_DIR = Path(os.path.realpath(__file__)).parent
 FOLDER = PACKAGE_DIR / "road-data"

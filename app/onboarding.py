@@ -11,12 +11,12 @@ import re
 import tempfile
 import tomllib
 from pathlib import Path
-import roads
-import publicmap
-import phrases
+from app import roads
+from app import publicmap
+from app import phrases
 
-from config import APPLIANCES, PROFILES, ConfigError, monitor_name, public_view, set_keys, set_monitor_keys
-from place_lookup import EXACT_DECIMALS
+from app.config import APPLIANCES, PROFILES, ConfigError, monitor_name, public_view, set_keys, set_monitor_keys
+from app.place_lookup import EXACT_DECIMALS
 
 PROGRESS_NAME = "onboarding-state.json"
 STEPS = ("location", "profiles", "monitors")
@@ -96,8 +96,8 @@ def monitor_patch(text, found, *, outdoor_source=None, matched_cloud_id=None):
     Stable serial/account selections are never silently replaced. A legacy name-only
     setting has no selected identity yet, so its room name is retained when identified.
     """
-    import config
-    import localnet
+    from app import config
+    from app import localnet
 
     kind = localnet.kind_of(found.model)
     if kind not in config.MONITOR_KINDS or not config.SERIAL_RE.fullmatch(found.serial):
@@ -224,7 +224,7 @@ class Candidates:
     def put(self, browser, choices):
         import secrets
         import time
-        from place_lookup import CANDIDATE_TTL_SECONDS
+        from app.place_lookup import CANDIDATE_TTL_SECONDS
 
         with self.lock:
             now = time.monotonic()

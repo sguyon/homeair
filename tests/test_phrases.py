@@ -1,6 +1,6 @@
 import re
 
-from phrases import LIBRARY, limit_facts, PILLS, why, pill_why, compass, fill
+from app.phrases import LIBRARY, limit_facts, PILLS, why, pill_why, compass, fill
 
 FULL_FACTS = {
     "co2": {"co2": 1240, "since": "noon", "rush_start": "4 PM", "temp_at": 7, "temp_time": "11 PM", "clean_at": "8 PM"},

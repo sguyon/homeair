@@ -103,7 +103,7 @@ test("app.js's apiUrl is the picker's, so every /api call names the monitor", ()
   const app = readFileSync(new URL('../static/app.js', import.meta.url), 'utf8');
   assert.match(app, /const apiUrl = url => Picker\.apiUrl\(APP, url\);/);
   assert.doesNotMatch(app, /demo-moments/);
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../templates/index.html', import.meta.url), 'utf8');
   assert.ok(html.indexOf('/static/home.js') < html.indexOf('/static/picker.js') && html.indexOf('/static/picker.js') < html.indexOf('/static/app.js'));
 });
 

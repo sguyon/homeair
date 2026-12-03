@@ -1,9 +1,9 @@
 """Coverage-window math only. Prepared packages do not use a vector tile decoder."""
 import math
 from dataclasses import dataclass
-from config import PLACE_DECIMALS
-from road_data import ROUTE_CLIP_M
-from roads import CALM_REACH_M,EARTH_R_M,FIND_M
+from app.config import PLACE_DECIMALS
+from app.road_data import ROUTE_CLIP_M
+from app.roads import CALM_REACH_M,EARTH_R_M,FIND_M
 
 ZOOM = 14  # OpenMapTiles zoom used by the replay; finer levels are not required
 

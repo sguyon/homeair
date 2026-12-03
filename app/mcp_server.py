@@ -17,7 +17,7 @@ from urllib.parse import urlencode, urlsplit
 
 from flask import Blueprint, Response, current_app, jsonify, request
 
-import agent_tools
+from app import agent_tools
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")   # newest first: the handshake-era versions this answers in
 SERVER_VERSION = "0.1.0"

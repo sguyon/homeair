@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 
 import pytest
 
-import alert_store
-from alert_rules import BASELINE_ALL, Sent
-from alert_store import AlertStore, PhoneLimit
+from app import alert_store
+from app.alert_rules import BASELINE_ALL, Sent
+from app.alert_store import AlertStore, PhoneLimit
 
 NOW = datetime(2026, 11, 20, 9, 30, tzinfo=timezone.utc)
 

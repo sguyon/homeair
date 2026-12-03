@@ -1,6 +1,6 @@
 import importlib.util
 
-from roads import RoadFile, find_roads
+from app.roads import RoadFile, find_roads
 
 
 def line(key, lon, south=-0.005, north=0.005):
@@ -12,8 +12,8 @@ def line(key, lon, south=-0.005, north=0.005):
 
 
 def test_one_prepared_package_preserves_nearby_geometry_and_uses_segment_counts(tmp_path):
-    assert importlib.util.find_spec("road_store"), "shared prepared road reader is missing"
-    from road_store import Observation, read_roads, write_roads
+    assert importlib.util.find_spec("app.road_store"), "shared prepared road reader is missing"
+    from app.road_store import Observation, read_roads, write_roads
 
     data = RoadFile("reference", "GB", {"a102": {"name": "A102"}, "distant": {"name": "Distant"}},
                     [line("a102", 0.002), line("a102", 0.062), line("distant", 15)])
@@ -34,7 +34,7 @@ def test_one_prepared_package_preserves_nearby_geometry_and_uses_segment_counts(
 
 
 def test_same_reader_preserves_existing_traffic_and_slow_windows(tmp_path):
-    from road_store import read_roads, write_roads
+    from app.road_store import read_roads, write_roads
 
     rows = {"tested": {"name": "Test road", "aadt": 43123, "trucks_pct": 8,
                        "links": [{"line": [[0.002, -0.005], [0.002, 0.005]], "slow": [[8, 10]]}]}}
@@ -52,7 +52,7 @@ def test_additional_observation_types_are_retained_without_inventing_traffic_adv
     import sqlite3
     from contextlib import closing
 
-    from road_store import Observation, read_roads, write_roads
+    from app.road_store import Observation, read_roads, write_roads
 
     data = RoadFile("international", "GB", {"road": {"name": "Test road"}}, [line("road", 0.002)])
     package = tmp_path / "roads.sqlite"
@@ -73,8 +73,8 @@ def test_additional_observation_types_are_retained_without_inventing_traffic_adv
 
 
 def test_compact_coordinates_round_trip_without_rounding_either_input_grid():
-    from road_store import _encode_line, _decode_line
-    from road_store import _mercator_lonlat
+    from app.road_store import _encode_line, _decode_line
+    from app.road_store import _mercator_lonlat
 
     decimal = [[-73.992172, 40.753211], [-73.992174, 40.753214]]
     projected = [list(_mercator_lonlat(8192*4096+x, 5449*4096-y)) for x, y in [(11, 219), (14, 243), (24, 280)]]
@@ -90,8 +90,8 @@ def test_one_catalog_installs_roads_in_either_country_and_never_downloads_for_an
     import json
     import tomllib
 
-    from road_data import route_stretch, setup_roads
-    from road_store import Observation, write_roads
+    from app.road_data import route_stretch, setup_roads
+    from app.road_store import Observation, write_roads
     def config_at(path, lat, lon):
         path.parent.mkdir(exist_ok=True)
         path.write_text(f'[place]\nname = "Public fixture"\nlat = {lat}\nlon = {lon}\ntimezone = "UTC"\n')
@@ -110,7 +110,7 @@ def test_one_catalog_installs_roads_in_either_country_and_never_downloads_for_an
         items.append({"file": archive.name, "sha256": sha256(raw).hexdigest(), "bytes": len(raw),
                       "wire": {"sha256": sha256(packed).hexdigest(), "bytes": len(packed)},
                       "countries": [country], "boxes": [[-.1, -.1, .1, .1]]})
-    import prepared_catalog
+    from app import prepared_catalog
     catalog = tmp_path / "index.json.gz"
     packed_index = gzip.compress(json.dumps({"format": "prepared-roads", "version": 1,
                                    "base": "http://127.0.0.1:1/fixture", "files": items}).encode())
@@ -149,8 +149,8 @@ def test_one_catalog_installs_roads_in_either_country_and_never_downloads_for_an
         assert lines
         before = config.read_bytes()
         next((folder / "prepared-archives").glob("*.sqlite")).unlink()
-        from road_data import cache_files
-        from config import load_config
+        from app.road_data import cache_files
+        from app.config import load_config
         assert cache_files(folder, load_config({"CONFIG_FILE":str(config)}).roads, get=get) == []
         assert setup_roads(config, (0, 0), get=get, country=country, tile_catalog=catalog).status == "kept"
         assert config.read_bytes() == before
@@ -167,12 +167,12 @@ def test_default_versioned_packages_activate_and_restore_on_another_computer(tmp
     import json
     import tomllib
 
-    import prepared_catalog
-    import road_data
+    from app import prepared_catalog
+    from app import road_data
     import server
-    from config import load_config, online_roads
-    from road_data import cache_files, route_stretch, setup_roads
-    from road_store import write_roads
+    from app.config import load_config, online_roads
+    from app.road_data import cache_files, route_stretch, setup_roads
+    from app.road_store import write_roads
 
     host = "http://127.0.0.1:1/fixture"
     package = tmp_path / "test.sqlite"
@@ -255,8 +255,8 @@ def test_default_versioned_packages_activate_and_restore_on_another_computer(tmp
 
 def test_location_patch_keeps_roads_only_for_the_same_place():
     import tomllib
-    from onboarding import location_patch
-    from place_lookup import ResolvedPlace
+    from app.onboarding import location_patch
+    from app.place_lookup import ResolvedPlace
 
     text = '''[place]
 name = "Public fixture"
@@ -288,8 +288,8 @@ def test_release_uses_one_exact_binary_github_redirect():
 
     import pytest
 
-    from prepared_area import TileUnavailable
-    from prepared_transport import _download
+    from app.prepared_area import TileUnavailable
+    from app.prepared_transport import _download
 
     release = "https://github.com/sguyon/homeair/releases/download/data-v2"
     signed = "https://release-assets.githubusercontent.com/github-production-release-asset/1/ab-cd?sig=fixture"
@@ -327,8 +327,8 @@ def test_high_latitudes_outside_catalog_window_do_not_leave_retry_pending(tmp_pa
     import hashlib
     import json
 
-    import prepared_catalog
-    import road_data
+    from app import prepared_catalog
+    from app import road_data
 
     origin = "https://example.test/roads"
     digest = "0" * 64

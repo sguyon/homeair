@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import homeserver  # noqa: E402
-from config import ENV_FILE_MODE  # noqa: E402
+from app.config import ENV_FILE_MODE  # noqa: E402
 
 CONFIG = ('[place]\nname = "Test home"\nlat = 40.72\nlon = -73.95\ntimezone = "America/New_York"\n'
           'indoor = "Bedroom"\noutdoor = "Balcony"\n')
@@ -76,7 +76,7 @@ def test_runs_without_a_token_and_says_the_ip_line(root, capsys):
 def test_writes_hosts_for_found_serials(root, capsys):
     """A container can't browse the Wi-Fi, so the copy carries the addresses found now; the computer's file never does,
     and a serial not found gets no (or no old) host."""
-    import localnet
+    from app import localnet
     text = CONFIG + 'indoor_serial = "84fce6000001"\noutdoor_serial = "84fce6000002"\noutdoor_host = "192.168.1.99"\n'
     (root / "config.toml").write_text(text)
     seen = []

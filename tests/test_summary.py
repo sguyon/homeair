@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from summary import anchor_forecast, pm_outlook, candidates, select
+from app.summary import anchor_forecast, pm_outlook, candidates, select
 
 TZ = ZoneInfo("America/New_York")
 NOW = datetime(2026, 11, 8, 15, 40, tzinfo=TZ)
@@ -98,7 +98,7 @@ def test_missing_readings():
 
 
 # ── Task 3: timed actions and the profiles row ──
-from summary import action, profiles_row, fmt_range, last_night, candidates  # noqa: E402
+from app.summary import action, profiles_row, fmt_range, last_night, candidates  # noqa: E402
 
 
 def iso(t):
@@ -276,7 +276,7 @@ def test_co2_item_mentions_the_night():
 
 
 # ── Task 5: chart data and the payload ──
-from summary import timeline, build_summary  # noqa: E402
+from app.summary import timeline, build_summary  # noqa: E402
 
 
 def hourly_for(start, n, temp=15, pop=0, mm=0, uv=0, wind=135):
@@ -379,7 +379,7 @@ def test_night_without_yesterdays_sunset():
     assert tl["night"][0] == [iso(at(-3)), iso(at(6, 35))]
 
 
-from summary import rush_windows  # noqa: E402
+from app.summary import rush_windows  # noqa: E402
 
 
 def test_rush_windows_from_forecast_wind():
@@ -398,7 +398,7 @@ def test_anchor_fades_over_six_hours():
     assert ok and [v for _, v in adj] == [26, 17, 8, 8]               # full at now, half at 3 h, gone by 6 h
 
 
-from summary import calibrate_forecast  # noqa: E402
+from app.summary import calibrate_forecast  # noqa: E402
 
 
 def test_calibrate_scales_by_the_days_ratio():
@@ -441,7 +441,7 @@ def test_pm_item_belongs_to_the_toddler_when_high():
 
 
 def test_since_names_yesterday():
-    from summary import _since
+    from app.summary import _since
     assert _since(pts(at(13, 20), at(15, 40), 1000), 800, at(15, 40)) == "1:20 PM"
     assert _since(pts(at(14, 20, day=-1), at(8), 1000), 800, at(8)) == "yesterday 2:20 PM"
     assert _since(pts(at(8, day=-1), at(8), 1000), 800, at(8)) is None   # over for the whole window: start unknown
@@ -492,7 +492,7 @@ def test_rush_windows_arc_crossing_north():
 
 
 # ── The damp-room action follows the appliances in [home] ──
-import summary as summary_mod  # noqa: E402
+from app import summary as summary_mod  # noqa: E402
 
 DAMP_R = {"rh": 64, "rh_out": 80, "t_in": 21, "t_out": 21}
 
@@ -700,7 +700,7 @@ def test_two_monitor_summary_unchanged_by_the_new_arguments():
 def test_pollen_makes_room_for_an_airing():
     """Pollen says "keep windows shut" for the day; a CO₂ or humidity airing beside it would contradict it, so the pollen
     item's reason names the airing as its one exception, and its action stays short. With nothing to air, no exception."""
-    from summary import with_airing
+    from app.summary import with_airing
     shut = {"text": "Keep windows shut", "when": "today", "when_end": None}
     pollen = lambda: {"id": "pollen", "action": dict(shut), "facts": {"pollen_index": 4, "pollen_type": "tree"}, "why": ""}
     items = [{"id": "co2", "action": {"text": "Open a window for 10 min", "when": "after 11 AM"}}, pollen()]
@@ -718,8 +718,8 @@ def test_pollen_makes_room_for_an_airing():
 
 import pytest  # noqa: E402
 
-import air_read  # noqa: E402
-from config import load_config, set_roads  # noqa: E402
+from app import air_read  # noqa: E402
+from app.config import load_config, set_roads  # noqa: E402
 
 NY = ZoneInfo("America/New_York")
 PLACE_TOML = '[place]\nname = "Williamsburg"\nlat = 40.71\nlon = -73.96\ntimezone = "America/New_York"\n'
@@ -833,7 +833,7 @@ def test_a_road_that_starts_reaching_later_gets_its_own_action(tmp_path):
 
 def test_three_sides_shut_every_window(tmp_path):
     """Roads reaching from three sides or more: the action names no side ("Keep the windows shut"); one or two are named."""
-    from summary import traffic_item
+    from app.summary import traffic_item
     rows = [{"road": e, "reaching": True, "why": "slow"} for e in auto_config(tmp_path, AUTO_BQE, {**AUTO_BQE, "key": "w", "side": "W"},
                                                                               {**AUTO_BQE, "key": "n", "side": "N"}).roads]
     until = tue(16)
@@ -881,7 +881,7 @@ def test_calm_until_ignores_later_wind_before_sunrise(auto_bqe):
 
 def test_calm_action_ends_about_sunrise_to_the_quarter_hour(auto_bqe):
     """A sunrise end is a minute from Open-Meteo: the action says it to the quarter hour, with "about"."""
-    from summary import traffic_item
+    from app.summary import traffic_item
     rows = [{"road": r, "reaching": True, "why": "calm"} for r in auto_bqe.roads]
     assert traffic_item(rows, tue(6, 47), 120, tue(5))["action"]["when"] == "until about 6:45 AM"
     assert traffic_item(rows, tue(6, 53), 120, tue(5))["action"]["when"] == "until about 7 AM"
@@ -889,7 +889,7 @@ def test_calm_action_ends_about_sunrise_to_the_quarter_hour(auto_bqe):
 
 
 def test_until_says_noon_and_midnight():
-    from summary import until
+    from app.summary import until
     assert (until(tue(12)), until(tue(0)), until(tue(16)), until(tue(16, 30))) == (
         "until noon", "until midnight", "until 4 PM", "until 4:30 PM")
     assert until(tue(11, 55), about=True) == "until about noon"

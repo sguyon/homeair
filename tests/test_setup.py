@@ -14,14 +14,14 @@ from pathlib import Path
 import pytest
 import requests
 
-import road_data
+from app import road_data
 
-from config import DEFAULT_LIMITS, load_config, monitors as config_monitors
+from app.config import DEFAULT_LIMITS, load_config, monitors as config_monitors
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 import setup
-import localnet
+from app import localnet
 from scripts import fake_airgradient as fake
 
 KM_LAT = 1 / 111.2   # degrees of latitude per km
@@ -582,7 +582,7 @@ def test_railway_omits_empty_keys_and_suppresses_cli_errors(root, monkeypatch, c
 
 
 def test_saved_monitor_ids_filter_the_page_readings(root, monkeypatch, capsys):
-    import sources
+    from app import sources
     from types import SimpleNamespace
     run(root, capsys, "--address", "Denver")
     cfg = home(root)
@@ -595,7 +595,7 @@ def test_saved_monitor_ids_filter_the_page_readings(root, monkeypatch, capsys):
 def test_a_portable_go_is_never_taken_as_the_home_monitor(monkeypatch):
     """An AirGradient Go (model P-…) moves with its owner: an account that has one, its place set to indoor, must not
     give the home a second indoor monitor (an older config without ids picks by type), unless its id was chosen."""
-    import sources
+    from app import sources
     from types import SimpleNamespace
     go = {"locationId": 7009, "locationType": "indoor", "locationName": "Go", "model": "P-1PSG", "timestamp": NOW}
     untyped_go = {**go, "locationId": 7010, "locationType": None}
@@ -614,7 +614,7 @@ def test_a_portable_go_is_never_taken_as_the_home_monitor(monkeypatch):
 
 
 def test_non_integer_monitor_ids_are_invalid(root):
-    from config import ConfigError
+    from app.config import ConfigError
     text = '[place]\nname="Home"\nlat=40\nlon=-74\ntimezone="America/New_York"\nindoor="Room"\nindoor_id="bad"\n[sources]\noutdoor_from="model"\n'
     with pytest.raises(ConfigError, match="indoor_id"):
         load_config({"CONFIG_TOML": text}, root)
@@ -660,7 +660,7 @@ def test_geocoder_outage_is_plain_and_does_not_fall_back(root, monkeypatch, caps
     ([INDOOR, OUTDOOR], False, 1, "add AIRGRADIENT_TOKEN to .env"),
 ])
 def test_live_checks_running_destination_using_only_gets(root, monkeypatch, capsys, rows, token, expected, words):
-    from config import public_view
+    from app.config import public_view
     monkeypatch.setattr(setup, "account_rows", lambda token: [INDOOR, OUTDOOR])
     code, out = run(root, capsys, "--address", "Denver")
     assert code == 0, out
@@ -689,7 +689,7 @@ def test_live_checks_running_destination_using_only_gets(root, monkeypatch, caps
     ({"indoor": "local", "outdoor": "stale"}, False, 1, 'outdoor "Porch": not answering'),
 ])
 def test_live_says_where_each_monitor_is_read_from(root, monkeypatch, capsys, monitors, token, expected, words):
-    from config import public_view
+    from app.config import public_view
     monkeypatch.setattr(setup, "account_rows", lambda token: [INDOOR, OUTDOOR])
     code, out = run(root, capsys, "--address", "Denver")
     assert code == 0, out
@@ -1192,7 +1192,7 @@ def test_bare_setup_opens_new_or_unfinished_flow_but_keeps_existing_dashboard(ro
     monkeypatch.setattr(setup,'open_page',lambda url,env:opened.append(url))
     code,out=run(root,capsys,env={})
     assert code==0 and opened[-1].endswith('/setup')
-    import onboarding
+    from app import onboarding
     progress=root/onboarding.PROGRESS_NAME
     assert onboarding.read_progress(progress).get('last_step')=='location'
     code,out=run(root,capsys,env={})
@@ -1388,7 +1388,7 @@ def test_a_monitor_that_misses_one_read_is_still_read(root, monkeypatch, monitor
 
 
 def test_setup_writes_keys_once_without_printing(root, capsys, calls):
-    from config import parse_dotenv
+    from app.config import parse_dotenv
     run(root, capsys, env={})
     first = parse_dotenv((root / ".env").read_text())
     assert first["VAPID_PRIVATE_KEY"] and first["VAPID_PUBLIC_KEY"]
@@ -1423,7 +1423,7 @@ ROADS_NAME = "nyc-2026-11.json.gz"
 def served_roads(root, monkeypatch):
     """The current pinned compressed catalog and package; all upstream reads are canned."""
     from road_fixture import Catalog
-    from roads import RoadFile
+    from app.roads import RoadFile
     fixture = Catalog(root/'fixture',monkeypatch,RoadFile.load(ROADS_FIXTURES/'nyc-2026-11-21-clip.json.gz'),
                       [[-74.359,40.479,-73.671,40.960]])
     before=setup.requests.get
@@ -1543,7 +1543,7 @@ end=[1,20]
 
 
 def test_terminal_road_lookup_keeps_newer_saved_location(root, monkeypatch, capsys):
-    import prepared_catalog
+    from app import prepared_catalog
 
     newer = ('[place]\nname = "Newer home"\nlat = 51.5\nlon = 0.01\n'
              'timezone = "UTC"\ncountry = "GB"\n\n'
